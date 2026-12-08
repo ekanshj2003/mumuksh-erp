@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mumuksh ERP</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mumuksh ERP">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;700;800&family=Red+Hat+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<aside class="side" id="topbar" hidden>
+  <div class="side-head">
+    <a class="brand" href="#/home"><img src="/logo.png" alt=""><span><b>Mumuksh ERP</b><small id="brandName">MUMUKSH IMPEX LLP</small></span></a>
+    <button class="side-x" id="sideClose" aria-label="Close menu">✕</button>
+  </div>
+  <nav id="nav"></nav>
+  <div class="side-foot">
+    <button class="btn small ghost" id="dlBtn" title="Install on this phone or computer">⬇ Download app</button>
+    <div class="who"><span class="avatar" id="avatar"></span><div><b id="whoName"></b><div class="role" id="whoRole"></div>
+      <a href="#/password" id="pwLink">Password · </a><button class="link" id="logoutBtn">Log out</button></div></div>
+  </div>
+</aside>
+<div class="scrim" id="scrim"></div>
+<div class="shell">
+  <header class="pagebar" id="pagebar" hidden>
+    <button class="burger" id="burger" aria-label="Open menu">☰</button>
+    <div class="crumb" id="crumb"></div>
+    <span class="spacer"></span>
+    <span class="todaychip" id="todayChip"></span>
+  </header>
+  <main id="app"></main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+<script src="/downtime.js"></script>
+</body>
+</html>

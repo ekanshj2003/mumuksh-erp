@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Production order</title>
+<link rel="icon" href="/icons/favicon-32.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/print.css">
+</head>
+<body>
+<div class="bar"><button onclick="window.print()">Print</button><a href="/#/slips">Back</a></div>
+<div class="page" id="page"><p style="text-align:center;color:#888">Loading…</p></div>
+<script>
+'use strict';
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v);
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+const fmt = (n, d = 2) => (n === null || n === undefined || n === '' || Number.isNaN(n) ? '' :
+  Number(n).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));
+const dmy = (iso) => (iso ? iso.split('-').reverse().join('-') : '');
+// Server times are UTC; print them in local 24-hour time.
+const hm = (t) => { if (!t) return ''; const d = new Date(t.replace(' ', 'T') + 'Z');
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); };
+const get = (u) => fetch(u, { credentials: 'same-origin' }).then(r => { if (r.status === 401) location.href = '/'; if (!r.ok) throw new Error('Not found'); return r.json(); });
+const header = (st, formatNo) => h('div', { class: 'head' },
+  h('div', { class: 'co' }, h('img', { src: '/logo.png', alt: '' }),
+    h('div', {}, h('div', { class: 'n' }, st.company_name || ''), h('div', { class: 'l' }, st.company_line || ''))),
+  h('table', { class: 'meta' }, h('tbody', {},
+    h('tr', {}, h('td', {}, 'Format No.'), h('td', {}, formatNo || '')),
+    h('tr', {}, h('td', {}, 'Revision'), h('td', {}, '00')),
+    h('tr', {}, h('td', {}, 'Page'), h('td', {}, '1 of 1')))));
+const details = (rows) => h('table', { class: 'd' }, h('tbody', {},
+  rows.map(([a, b, c, d]) => h('tr', {}, h('td', { class: 'k' }, a), h('td', { class: 'v' }, b ?? ''), h('td', { class: 'k' }, c), h('td', { class: 'v' }, d ?? '')))));
+const signs = (cols) => h('table', { class: 's' }, h('tbody', {},
+  h('tr', {}, cols.map(([t]) => h('td', { class: 't' }, t))),
+  h('tr', {}, cols.map(([, s]) => h('td', { class: 'st' }, s))),
+  h('tr', {}, cols.map(() => h('td', { class: 'sig' }))),
+  h('tr', {}, cols.map(([, , n]) => h('td', { class: 'nm' }, n || 'Name & Time:')))));
+const autoPrint = (page) => {
+  if (new URLSearchParams(location.search).get('auto') !== '1') return;
+  const img = page.querySelector('img');
+  const go = () => setTimeout(() => window.print(), 150);
+  if (img.complete) go(); else img.addEventListener('load', go, { once: true });
+};
+</script>
+<script>
+'use strict';
+// Production order print: what to issue, totals issued / returned from the issue and return slips, production report.
+(async () => {
+  const id = new URLSearchParams(location.search).get('id');
+  const page = document.getElementById('page');
+  try {
+    const [s, st] = await Promise.all([get('/api/slips/' + encodeURIComponent(id)), get('/api/settings')]);
+    document.title = `Production order ${s.slip_no}`;
+    const kg = { req: 0, iss: 0, ret: 0, waste: 0, net: 0 };
+    const rows = s.lines.map(l => {
+      const d = l.unit === 'kg' ? 2 : 0;
+      if (l.unit === 'kg') { kg.req += l.qty_to_issue || 0; kg.iss += l.issued || 0; kg.ret += l.returned || 0; kg.waste += l.qty_waste || 0; kg.net += l.net || 0; }
+      return h('tr', {}, h('td', { class: 'sr' }, l.sr), h('td', {}, l.material_name), h('td', { class: 'c' }, l.gsm), h('td', { class: 'c' }, l.width_mm),
+        h('td', { class: 'c' }, l.unit), h('td', { class: 'req' }, fmt(l.qty_to_issue, d)),
+        h('td', { class: 'n' }, l.issued ? fmt(l.issued, d) : ''), h('td', { class: 'n' }, l.returned ? fmt(l.returned, d) : ''),
+        h('td', { class: 'net' }, l.issued ? fmt(l.net, d) : ''), h('td', { class: 'n' }, fmt(l.qty_waste, d)), h('td', {}, l.remarks));
+    });
+    const n = s.lines.length;
+    for (let i = 1; i <= 2; i++) rows.push(h('tr', {}, h('td', { class: 'sr' }, n + i), ...Array.from({ length: 10 }, () => h('td', {}))));
+    const anyIssued = s.lines.some(l => l.issued);
+    const avg = s.good_pcs && anyIssued ? kg.net * 1000 / s.good_pcs : '';
+    const vg = avg !== '' && s.std_weight_g ? avg - s.std_weight_g : '';
+    const vp = vg !== '' ? vg / s.std_weight_g : '';
+    const sign = (v, d) => (v === '' ? '' : (v > 0 ? '+' : '') + fmt(v, d));
+    const act = s.movements.filter(m => !m.cancelled_at);
+    const list = (t) => act.filter(m => m.type === t).map(m => `${m.doc_no}${m.edit_count ? " [edited]" : ""} (${dmy(m.doc_date)} ${m.doc_time}, ${m.person})`).join(';  ') || '—';
+
+    page.replaceChildren(...[
+      header(st, s.format_no),
+      h('div', { class: 'title' }, h('div', { class: 'a' }, 'PRODUCTION ORDER — RAW MATERIAL PLAN'), h('div', { class: 'b' }, `${s.category} Machine`)),
+      s.status === 'Cancelled' ? h('div', { class: 'cx' }, `CANCELLED — ${s.cancel_reason || ''}`) : null,
+      h('div', { class: 'sec' }, 'PRODUCTION PLAN'),
+      details([['Prod. Order No.', s.slip_no, 'Date', dmy(s.slip_date)],
+        ['Shift', s.shift, 'Created at (24-hr)', hm(s.created_at)],
+        ['Machine No. / Name', s.machine, 'Location', s.issued_from || 'RM Store'],
+        ['Product', s.product_name, 'Size', s.size],
+        ['Brand / SKU', s.brand_sku, 'Status', s.status],
+        ['Planned qty (pcs)', Number(s.planned_qty).toLocaleString('en-IN'), 'Operator / Supervisor', s.operator]]),
+      h('div', { class: 'sec' }, 'RAW MATERIAL'),
+      h('table', { class: 'm' },
+        h('colgroup', {}, ['4%', '27%', '5%', '6.5%', '4.5%', '9%', '8.5%', '8.5%', '9%', '8%', '10%'].map(w => h('col', { style: 'width:' + w }))),
+        h('thead', {}, h('tr', {}, ['Sr', 'Material', 'GSM', 'Width (mm)', 'Unit', 'Qty to issue', 'Issued (total)', 'Returned (total)', 'Net consumed', 'Rejection / waste', 'Remarks'].map(x => h('th', {}, x)))),
+        h('tbody', {}, rows),
+        h('tfoot', {}, h('tr', {}, h('td', { colspan: 5, style: 'text-align:right;padding-right:8px' }, 'TOTAL  (kg items)'),
+          h('td', { class: 'n' }, fmt(kg.req)), h('td', { class: 'n' }, anyIssued ? fmt(kg.iss) : '–'), h('td', { class: 'n' }, anyIssued ? fmt(kg.ret) : '–'),
+          h('td', { class: 'n' }, anyIssued ? fmt(kg.net) : '–'), h('td', { class: 'n' }, anyIssued ? fmt(kg.waste) : '–'), h('td', {})))),
+      h('div', { class: 'slips' }, h('b', {}, 'Issue slips: '), list('issue'), h('br'), h('b', {}, 'Return slips: '), list('return')),
+      h('div', { class: 'two' },
+        h('div', {}, h('div', { class: 'sec' }, 'PRODUCTION & RECONCILIATION'),
+          h('table', { class: 'r' }, h('tbody', {},
+            h('tr', {}, h('td', { class: 'k' }, 'Good pcs produced'), h('td', { class: 'v' }, s.good_pcs ?? '')),
+            h('tr', {}, h('td', { class: 'k' }, 'Rejected pcs (machine reject)'), h('td', { class: 'v' }, s.rejected_pcs ?? '')),
+            h('tr', {}, h('td', { class: 'k' }, 'Total RM consumed (kg)'), h('td', { class: 'v calc' }, anyIssued ? fmt(kg.net) : '')),
+            h('tr', {}, h('td', { class: 'k' }, 'Avg. weight per good pc (g)'), h('td', { class: 'v calc' }, fmt(avg))),
+            h('tr', {}, h('td', { class: 'k' }, 'Standard weight per pc (g)'), h('td', { class: 'v' }, fmt(s.std_weight_g))),
+            h('tr', {}, h('td', { class: 'k' }, 'Variance (g)'), h('td', { class: 'v calc' }, sign(vg, 2))),
+            h('tr', {}, h('td', { class: 'k' }, 'Variance (%)'), h('td', { class: 'v calc' }, vp === '' ? '' : sign(vp * 100, 1) + '%'))))),
+        h('div', {}, h('div', { class: 'sec' }, 'REMARKS'), h('div', { class: 'rem' }, s.remarks || ''))),
+      h('div', { class: 'sec' }, 'AUTHORISATION'),
+      signs([['Planned by', 'Plant Manager', s.created_by_name ? `Name: ${s.created_by_name}` : ''], ['Material issued by', 'Store Manager'],
+        ['Received by', 'Machine Operator'], ['Approved by', 'Production In-charge']]),
+      h('div', { class: 'foot' }, 'One order per machine per shift.  Material is issued and returned on separate numbered slips; this sheet shows their totals.  Qty to issue is calculated from the BOM.'),
+    ].filter(Boolean));
+    autoPrint(page);
+  } catch (e) {
+    page.replaceChildren(h('div', { class: 'err' }, e.message));
+  }
+})();
+</script>
+</body>
+</html>
