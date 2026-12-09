@@ -465,3 +465,15 @@ h2.sect { font: 800 19px "Red Hat Display", sans-serif; margin: 28px 0 12px; col
   .hbar { grid-template-columns: minmax(0, 1fr) 5.5em; }
   .hbar .tr { grid-column: 1 / -1; order: 3; }
 }
+.infobox { background: #E8F1FB; color: #1d4f91; border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-top: 8px; }
+/* Fault requests */
+.navbadge { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 12px; font-weight: 800; display: inline-grid; place-items: center; }
+.navbadge[hidden] { display: none; }
+.dtcombo li.ask { color: var(--navy); font-weight: 700; border-top: 1px solid #EEF2F2; margin-top: 4px; }
+.dtcombo li.ask:hover { background: var(--tint); }
+.reqcard { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; background: #FAFCFC; }
+.reqcard b { font-size: 16px; }
+.pill.wait { background: #FFF4E5; color: #8a4b00; }
+.notice { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #FDECEC; border: 1px solid #F5C2C0; color: var(--danger); border-radius: 14px; padding: 14px 18px; margin-bottom: 18px; text-decoration: none; }
+.notice b { font-size: 15px; }
+.notice span { font-weight: 800; }

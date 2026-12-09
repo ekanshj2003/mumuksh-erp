@@ -1,6 +1,6 @@
 // Service worker: keeps the app's screens on the device so it opens fast like an installed app.
 // Data (/api) is never cached — slips and BOMs always come live from the server.
-const CACHE = 'mumuksh-erp-v4';
+const CACHE = 'mumuksh-erp-v6';
 const SHELL = ['/', '/index.html', '/app.js', '/downtime.js', '/styles.css', '/print.html', '/print-move.html', '/print.css', '/logo.png', '/offline.html',
   '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 

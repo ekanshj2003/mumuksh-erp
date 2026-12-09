@@ -85,6 +85,11 @@ const SCHEMA = (pg) => {
     `CREATE TABLE IF NOT EXISTS shift_shutdowns (
       id ${id}, stop_date TEXT NOT NULL, shift TEXT NOT NULL, machine_id INTEGER NOT NULL REFERENCES machines(id),
       reason TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL, UNIQUE (stop_date, shift, machine_id))`,
+    // A request from the floor to add a fault to the fault list; the admin approves or rejects it.
+    `CREATE TABLE IF NOT EXISTS fault_requests (
+      id ${id}, name TEXT NOT NULL, remarks TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
+      fault_no INTEGER, requested_by INTEGER NOT NULL, requested_at TEXT NOT NULL,
+      decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '')`,
     `CREATE INDEX IF NOT EXISTS dt_date ON downtime_stops(stop_date)`,
     `CREATE INDEX IF NOT EXISTS dt_machine ON downtime_stops(machine_id, stop_date)`,
     `CREATE INDEX IF NOT EXISTS move_edits ON movement_edits(movement_id)`,
@@ -123,7 +128,7 @@ const MIGRATIONS = (pg) => [
 const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff'`];
 
 const TABLES = ['settings', 'users', 'materials', 'products', 'bom_lines', 'machines', 'shifts', 'employees', 'faults', 'skus',
-  'slips', 'slip_lines', 'movements', 'movement_lines', 'movement_edits', 'downtime_stops', 'shift_shutdowns', 'audit_log'];
+  'slips', 'slip_lines', 'movements', 'movement_lines', 'movement_edits', 'downtime_stops', 'shift_shutdowns', 'fault_requests', 'audit_log'];
 
 // Postgres returns COUNT/BIGINT as strings — turn numeric-looking id/count fields into numbers.
 const NUMERIC_KEYS = new Set(['n', 'm', 'used', 'bom_count', 'expires_at', 'id', 'line_count', 'order_id', 'order_line_id', 'movement_id', 'edit_count']);

@@ -234,6 +234,54 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     res.json({ id: r.id });
   }));
 
+  // ---------- Fault requests: anyone entering downtime asks, the admin approves ----------
+  const isAdminUser = (u) => u.role === 'admin';
+  const REQ_SELECT = `SELECT r.*, u.name AS requested_by_name, d.name AS decided_by_name
+    FROM fault_requests r LEFT JOIN users u ON u.id = r.requested_by LEFT JOIN users d ON d.id = r.decided_by`;
+  app.get('/api/downtime/fault-requests', auth, need('downtime'), wrap(async (req, res) => {
+    // The admin sees everyone's requests; others see their own.
+    const rows = isAdminUser(req.user)
+      ? await db.all(`${REQ_SELECT} ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.id DESC LIMIT 200`)
+      : await db.all(`${REQ_SELECT} WHERE r.requested_by = ? ORDER BY r.id DESC LIMIT 100`, [req.user.id]);
+    const pending = Number((await db.get("SELECT COUNT(*) AS n FROM fault_requests WHERE status = 'pending'")).n);
+    res.json({ requests: rows, pending });
+  }));
+  app.post('/api/downtime/fault-requests', auth, need('downtime'), wrap(async (req, res) => {
+    const name = str(req.body.name, 80).replace(/\s+/g, ' ');
+    if (name.length < 3) throw bad('Type the fault name (at least 3 letters)');
+    const f = await db.get('SELECT * FROM faults WHERE lower(name) = lower(?)', [name]);
+    if (f) throw bad(f.active ? `It is already in the list: ${f.no} · ${f.name}` : `${f.no} · ${f.name} exists but is switched off. Ask the admin to switch it on.`);
+    if (await db.get("SELECT 1 AS x FROM fault_requests WHERE lower(name) = lower(?) AND status = 'pending'", [name])) throw bad('This fault has already been requested and is waiting for the admin');
+    const r = await db.run('INSERT INTO fault_requests (name, remarks, requested_by, requested_at) VALUES (?,?,?,?) RETURNING id',
+      [name, str(req.body.remarks, 200), req.user.id, now()]);
+    await log(db, req.user, 'fault_requested', name);
+    res.json({ id: r.id });
+  }));
+  app.post('/api/admin/fault-requests/:id/approve', auth, need('users'), wrap(async (req, res) => {
+    const r = await db.get("SELECT * FROM fault_requests WHERE id = ? AND status = 'pending'", [Number(req.params.id)]);
+    if (!r) throw bad('This request was already decided. Reload the page.', 409);
+    const name = 'name' in req.body ? str(req.body.name, 80).replace(/\s+/g, ' ') : r.name; // the admin may correct the spelling
+    if (!name) throw bad('Fault name is required');
+    const f = await db.get('SELECT * FROM faults WHERE lower(name) = lower(?)', [name]);
+    if (f) throw bad(`${f.no} · ${f.name} is already in the list. Reject this request with a note instead.`);
+    let no;
+    await db.tx(async (t) => {
+      no = (Number((await t.get('SELECT MAX(no) AS m FROM faults')).m) || 0) + 1;
+      await t.run('INSERT INTO faults (no, name, remarks) VALUES (?,?,?)', [no, name, r.remarks]);
+      await t.run("UPDATE fault_requests SET status = 'approved', fault_no = ?, name = ?, decided_by = ?, decided_at = ? WHERE id = ?", [no, name, req.user.id, now(), r.id]);
+      await log(t, req.user, 'fault_request_approved', `${no} · ${name}${name !== r.name ? ` (asked as "${r.name}")` : ''}`);
+    });
+    res.json({ no });
+  }));
+  app.post('/api/admin/fault-requests/:id/reject', auth, need('users'), wrap(async (req, res) => {
+    const r = await db.get("SELECT * FROM fault_requests WHERE id = ? AND status = 'pending'", [Number(req.params.id)]);
+    if (!r) throw bad('This request was already decided. Reload the page.', 409);
+    const note = str(req.body.note, 200);
+    await db.run("UPDATE fault_requests SET status = 'rejected', decision_note = ?, decided_by = ?, decided_at = ? WHERE id = ?", [note, req.user.id, now(), r.id]);
+    await log(db, req.user, 'fault_request_rejected', `${r.name}${note ? ': ' + note : ''}`);
+    res.json({ ok: true });
+  }));
+
   // ---------- Whole-shift shutdowns (supervisors) ----------
   app.post('/api/downtime/shutdowns', auth, need('downtime_edit'), wrap(async (req, res) => {
     const b = req.body;

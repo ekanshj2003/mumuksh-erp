@@ -75,7 +75,8 @@ function renderNav() {
   // Sidebar: one section per module. The module you are in is open; the others show only their name.
   const mod = moduleOf(cur), mods = myModules();
   const links = {
-    downtime: [['dt', '+ New stop'], ['dt-list', 'Entries'], canDo('downtime_reports') ? ['dt-report', 'Report'] : null, isAdmin() ? ['dt-import', 'Import from Excel'] : null],
+    downtime: [['dt', '+ New stop'], ['dt-list', 'Entries'], canDo('downtime_reports') ? ['dt-report', 'Report'] : null,
+      ['dt-faults', isAdmin() ? 'Fault requests' : 'Request a fault'], isAdmin() ? ['dt-import', 'Import from Excel'] : null],
     rm: [canDo('plan') ? ['new', '+ New order'] : null, ['slips', 'Orders & slips'], canDo('reports') ? ['consumption', 'Consumption'] : null],
     masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['users', 'Users'], ['activity', 'Activity'], ['settings', 'Settings']],
   };
@@ -85,13 +86,15 @@ function renderNav() {
   for (const k of mods) {
     const open = k === mod;
     items.push(h('a', { href: '#/' + MODULES[k].home, class: 'modhead' + (open ? ' open' : ''), style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
-      icon(k), MODULES[k].label));
+      icon(k), MODULES[k].label,
+      k === 'downtime' && isAdmin() && !open ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
     if (open) {
       const sub = h('div', { class: 'modlinks', style: `--mc:${MOD_COLOR[k][0]}` });
       for (const l of links[k].filter(Boolean)) {
         const on = cur === l[0] || (l[0] === 'slips' && ['slip', 'issue', 'return', 'move'].includes(cur));
         if (on) pageLabel = l[1].replace('+ ', '');
-        sub.append(h('a', { href: '#/' + l[0], class: on ? 'active' : '' }, l[1]));
+        sub.append(h('a', { href: '#/' + l[0], class: on ? 'active' : '' }, l[1],
+          l[0] === 'dt-faults' && isAdmin() ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
       }
       items.push(sub);
     }
@@ -125,7 +128,7 @@ const rmRoutes = new Set(['slips', 'new', 'slip', 'issue', 'return', 'move', 'co
 // ---------- ERP modules ----------
 // Each module has its own screens; shared masters and admin live in their own section.
 const MODULES = {
-  downtime: { label: 'Downtime Log', home: 'dt', routes: ['dt', 'dt-list', 'dt-report', 'dt-import'], can: () => canDo('downtime'),
+  downtime: { label: 'Downtime Log', home: 'dt', routes: ['dt', 'dt-list', 'dt-report', 'dt-faults', 'dt-import'], can: () => canDo('downtime'),
     text: 'Machine stops by line and shift, live timer, Pareto and downtime % reports.' },
   rm: { label: 'RM Issue', home: 'slips', routes: ['slips', 'new', 'slip', 'issue', 'return', 'move', 'consumption'], can: () => canDo('rm'),
     text: 'Production orders, raw-material issue and return slips, consumption and BOM reconciliation.' },
@@ -159,9 +162,12 @@ async function viewHome() {
     return h('a', { class: 'modtile', href: '#/' + MODULES[k].home, style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
       ic, h('b', {}, MODULES[k].label), h('span', { class: 'muted' }, MODULES[k].text), h('div', { class: 'stat' }, h('span', {}, 'Open module'), h('i', {}, '→')));
   });
+  const reqNote = h('div', {});
+  if (isAdmin() && canDo('downtime')) dtPendingFaults().then(n => { if (n) reqNote.replaceChildren(h('a', { class: 'notice', href: '#/dt-faults' },
+    h('b', {}, `${n} fault request${n > 1 ? 's' : ''} waiting for your approval`), h('span', {}, 'Review →'))); });
   render(h('div', { class: 'hero' }, h('div', {}, h('p', { class: 'hello' }, hello), h('p', { class: 'sub', style: 'margin:0' }, 'Here is how the plant is doing.')),
       canDo('downtime') ? h('a', { class: 'btn', href: '#/dt' }, '+ New stop') : canDo('plan') ? h('a', { class: 'btn', href: '#/new' }, '+ New order') : null),
-    kpis.length ? h('div', { class: 'kpirow' }, kpis) : null,
+    reqNote, kpis.length ? h('div', { class: 'kpirow' }, kpis) : null,
     canDo('downtime_reports') ? h('div', { class: 'dash2' }, topCard, trendCard) : null,
     m.length ? [h('h2', { class: 'sect' }, 'Modules'), h('div', { class: 'modgrid' }, tiles)] : h('div', { class: 'card err' }, 'Your role has no modules yet. Ask the admin.'));
 
@@ -210,7 +216,7 @@ async function route() {
   if (!state.me) return k0 === 'install' ? viewInstall() : viewLogin();
   const [, key = homeRoute(), arg] = location.hash.split('/');
   if ((adminRoutes.has(key) && !isAdmin()) || (key === 'new' && !canDo('plan')) || (['issue', 'return'].includes(key) && !canDo('issue')) || (key === 'consumption' && !canDo('reports'))
-    || (rmRoutes.has(key) && !canDo('rm')) || (['dt', 'dt-list'].includes(key) && !canDo('downtime')) || (key === 'dt-report' && !canDo('downtime_reports'))) {
+    || (rmRoutes.has(key) && !canDo('rm')) || (['dt', 'dt-list', 'dt-faults'].includes(key) && !canDo('downtime')) || (key === 'dt-report' && !canDo('downtime_reports'))) {
     if (key === homeRoute()) { render(h('div', { class: 'card err' }, 'Your role has no screens yet. Ask the admin.')); return; }
     location.hash = '#/' + homeRoute(); return; }
   render(h('p', { class: 'muted' }, 'Loading…'));

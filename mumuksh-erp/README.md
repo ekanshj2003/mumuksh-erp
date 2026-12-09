@@ -35,6 +35,9 @@ Menu **Downtime**: New stop · Entries · Report (Admin also: **Import downtime*
 - **Entries** — filter by dates, line, shift, many faults at once, text; "only entries with problems". Supervisors edit or delete.
 - **Report** — downtime %, Pareto by minutes (red = 80 % of downtime), most repeated faults, line × shift table, daily chart.
   A switch includes or excludes whole-shift shutdowns; a second tab reports shutdowns alone. **Excel** downloads everything.
+- **Fault requests** — anyone who enters downtime can ask for a missing fault (from the menu, or "Ask admin to add …" in the
+  fault box). The admin sees a red count in the menu and on the dashboard, can correct the spelling, and approves (the fault gets
+  the next number) or rejects with a reason. The person who asked sees the status.
 - **Import downtime** (Admin) — load the Downtime Excel or the Excel from the old Downtime Log page. Lines in the file must match a
   machine name or code. Importing the same file twice adds nothing.
 

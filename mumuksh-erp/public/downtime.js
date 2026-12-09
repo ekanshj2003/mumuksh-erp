@@ -18,7 +18,7 @@ async function dtLoadMasters() { DT.masters = await api('GET', '/api/masters'); 
 const dtLine = (id) => ((DT.masters && DT.masters.machines.find(m => m.id === id)) || { name: '' }).name;
 
 // ---------- searchable fault picker (type a number or a name) ----------
-function faultCombo(faults, { multi = false, value = null, placeholder = 'Type fault number or name', onPick = () => {}, exclude = () => [] } = {}) {
+function faultCombo(faults, { multi = false, value = null, placeholder = 'Type fault number or name', onPick = () => {}, exclude = () => [], canRequest = false } = {}) {
   const input = h('input', { placeholder, autocomplete: 'off', role: 'combobox' });
   const list = h('ul', { class: 'dtlist', hidden: true });
   let cur = value, shown = [], act = 0;
@@ -33,7 +33,8 @@ function faultCombo(faults, { multi = false, value = null, placeholder = 'Type f
   const draw = () => {
     shown = matches().slice(0, 60); act = Math.min(act, Math.max(shown.length - 1, 0));
     dtSet(list, ...(shown.length ? shown.map((f, i) => h('li', { 'data-i': i, class: i === act ? 'on' : '' }, h('b', {}, f.no), ' ', f.name))
-      : [h('li', { class: 'none' }, 'No match')]));
+      : [h('li', { class: 'none' }, 'No match'), canRequest && input.value.trim().length >= 3 && !/^\d+$/.test(input.value.trim())
+        ? h('li', { class: 'ask', 'data-ask': '1' }, `+ Ask admin to add “${input.value.trim()}”`) : null].filter(Boolean)));
     list.hidden = false;
     const a = list.querySelector('li.on'); if (a) a.scrollIntoView({ block: 'nearest' });
   };
@@ -47,7 +48,9 @@ function faultCombo(faults, { multi = false, value = null, placeholder = 'Type f
     else if (e.key === 'Escape') { list.hidden = true; setVal(cur); }
   });
   input.addEventListener('blur', () => setTimeout(() => { list.hidden = true; if (!multi) setVal(cur); }, 150));
-  list.addEventListener('mousedown', (e) => { const li = e.target.closest('[data-i]'); if (li) { e.preventDefault(); pick(shown[Number(li.dataset.i)]); } });
+  list.addEventListener('mousedown', (e) => {
+    if (e.target.closest('[data-ask]')) { e.preventDefault(); const q = input.value.trim(); list.hidden = true; setVal(cur); dtRequestFault(q); return; }
+    const li = e.target.closest('[data-i]'); if (li) { e.preventDefault(); pick(shown[Number(li.dataset.i)]); } });
   setVal(value);
   return { el: h('div', { class: 'combo dtcombo' }, input, list), get: () => cur, set: setVal, input };
 }
@@ -170,18 +173,25 @@ async function viewDt() {
   const drawRows = () => {
     upds = [];
     dtSet(rowsBox, ...F.rows.map((r, i) => {
-      const fc = faultCombo(M.faults, { value: r.f, onPick: (no) => { r.f = no; } });
+      const fc = faultCombo(M.faults, { value: r.f, onPick: (no) => { r.f = no; }, canRequest: true });
       const mins = h('div', { class: 'dtmins' });
       const warn = h('div', {});
       const upd = () => {
         mins.textContent = r.s && r.e ? `${dtDiff(r.s, r.e)} min` : '–';
         const w = dtRowWarn(r, i, F, shifts.find(s => s.name === F.shift));
-        dtSet(warn, ...(w ? [h('div', { class: 'warnbox' }, w)] : []));
+        const note = [r.noteS, r.noteE].filter(Boolean).join(' · ');
+        dtSet(warn, note ? h('div', { class: 'infobox' }, `${note} (12-hour time – please check)`) : null, w ? h('div', { class: 'warnbox' }, w) : null);
         updTotal();
       };
       upds.push(upd);
-      const st = h('input', { type: 'time', value: r.s, oninput: (e) => { r.s = e.target.value; updAll(); } });
-      const en = h('input', { type: 'time', value: r.e, oninput: (e) => { r.e = e.target.value; updAll(); } });
+      const st = h('input', { type: 'time', value: r.s, oninput: (e) => { r.s = e.target.value; r.noteS = ''; updAll(); } });
+      const en = h('input', { type: 'time', value: r.e, oninput: (e) => { r.e = e.target.value; r.noteE = ''; updAll(); } });
+      const fix = () => {
+        const notes = dtFix12((k) => r[k], (k, v) => { r[k] = v; (k === 's' ? st : en).value = v; }, shifts.find(s => s.name === F.shift));
+        for (const n of notes) { if (n.startsWith('Start')) r.noteS = n; else r.noteE = n; }
+        if (notes.length) updAll();
+      };
+      st.addEventListener('blur', fix); en.addEventListener('blur', fix);
       const rm = h('input', { value: r.r, placeholder: 'What happened', oninput: (e) => { r.r = e.target.value; } });
       setTimeout(upd);
       return h('div', { class: 'dtstop' },
@@ -261,6 +271,30 @@ async function viewDt() {
   if (!timer) drawRows();
 }
 // Same warnings the server gives, shown while typing.
+// 12-hour mistakes, fixed as soon as the time box is left:
+// - a start time outside the shift that fits the shift 12 hours later moves by 12 hours (Night 08:40 → 20:40);
+// - an end time more than 12 hours after the start moves back 12 hours (start 20:40, end 08:50 → 20:50).
+const dtFmt = (m) => `${dtPad(Math.floor(m / 60) % 24)}:${dtPad(m % 60)}`;
+function dt12Start(t, sh) {
+  if (!t || !sh) return t;
+  const st = dtHm(sh.start_time), inShift = (m) => { const o = (m - st + 1440) % 1440; return o <= sh.length_min || o >= 1410; };
+  const m = dtHm(t); if (inShift(m)) return t;
+  const m2 = (m + 720) % 1440; return inShift(m2) ? dtFmt(m2) : t;
+}
+function dt12End(s, e) {
+  if (!s || !e || dtDiff(s, e) <= 720) return e;
+  const e2 = dtFmt((dtHm(e) + 720) % 1440);
+  return dtDiff(s, e2) < dtDiff(s, e) ? e2 : e;
+}
+// Applies both rules to a start / end pair; returns the notes to show.
+function dtFix12(get, set, sh) {
+  const notes = [];
+  const s0 = get('s'), s1 = dt12Start(s0, sh);
+  if (s1 !== s0) { set('s', s1); notes.push(`Start changed ${s0} → ${s1}`); }
+  const e0 = get('e'), e1 = dt12End(get('s'), e0);
+  if (e1 !== e0) { set('e', e1); notes.push(`End changed ${e0} → ${e1}`); }
+  return notes;
+}
 function dtRowWarn(r, i, F, sh) {
   if (!r.s || !r.e || !sh) return '';
   const m = dtDiff(r.s, r.e);
@@ -347,10 +381,16 @@ function dtEdit(r, box, reload) {
   const st = h('input', { type: 'time', value: r.start_time }), en = h('input', { type: 'time', value: r.end_time || '' });
   const rm = h('input', { value: r.remarks || '' });
   const err = h('div', { class: 'err' });
+  const note = h('div', {});
+  const fixEdit = () => {
+    const notes = dtFix12((k) => (k === 's' ? st : en).value, (k, v) => { (k === 's' ? st : en).value = v; }, M.shifts.find(s => s.name === shift.value));
+    if (notes.length) dtSet(note, h('div', { class: 'infobox' }, notes.join(' · ') + ' (12-hour time – please check)'));
+  };
+  st.addEventListener('blur', fixEdit); en.addEventListener('blur', fixEdit);
   dtSet(box, h('div', { class: 'card', style: 'border:2px solid var(--navy)' }, h('h2', {}, `Edit stop #${r.id}`),
     h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Date', date), h('label', { class: 'f' }, 'Shift', shift), h('label', { class: 'f' }, 'Line', line),
       h('label', { class: 'f' }, 'Operator', op), h('label', { class: 'f' }, 'Start', st), h('label', { class: 'f' }, 'End', en)),
-    h('label', { class: 'f', style: 'margin-top:10px' }, 'Fault', fc.el), h('label', { class: 'f', style: 'margin-top:10px' }, 'Remarks', rm), err,
+    note, h('label', { class: 'f', style: 'margin-top:10px' }, 'Fault', fc.el), h('label', { class: 'f', style: 'margin-top:10px' }, 'Remarks', rm), err,
     h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: async () => {
       err.textContent = '';
       const body = { stop_date: date.value, shift: shift.value, machine_id: line.value, fault_no: fc.get(), start_time: st.value, end_time: en.value, remarks: rm.value };
@@ -574,4 +614,82 @@ async function viewDtImport() {
     h('div', { class: 'card' }, h('label', { class: 'f' }, 'Excel file', file)), info, result);
 }
 
-Object.assign(routes, { dt: viewDt, 'dt-list': viewDtList, 'dt-report': viewDtReport, 'dt-import': viewDtImport });
+// ---------- Fault requests: the floor asks, the admin approves ----------
+// Count of requests waiting, shown as a badge for the admin.
+async function dtPendingFaults() {
+  if (!canDo('downtime')) return 0;
+  try { const r = await api('GET', '/api/downtime/fault-requests'); state.faultReqs = isAdmin() ? r.pending : 0; }
+  catch { return 0; }
+  const b = document.getElementById('faultReqBadge');
+  if (b) { b.textContent = String(state.faultReqs || ''); b.hidden = !state.faultReqs; }
+  return state.faultReqs;
+}
+// The request form, used from the fault picker ("Ask admin to add …") and on the Fault requests page.
+function dtRequestForm(prefill = '', onDone = () => {}) {
+  const name = h('input', { value: prefill, placeholder: 'e.g. Ear loop cutter jam', maxlength: 80 });
+  const why = h('input', { placeholder: 'Optional: what happens, which machine part', maxlength: 200 });
+  const similar = h('div', { class: 'muted', style: 'font-size:13px;margin-top:6px' });
+  const err = h('div', { class: 'err' });
+  const showSimilar = () => {
+    const words = name.value.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+    const hits = words.length ? (DT.masters ? DT.masters.faults : []).filter(f => words.some(w => f.name.toLowerCase().includes(w))).slice(0, 6) : [];
+    dtSet(similar, hits.length ? ['Already in the list – check these first: ', hits.map(f => `${f.no} · ${f.name}`).join(', ')] : null);
+  };
+  name.addEventListener('input', showSimilar); setTimeout(showSimilar);
+  const send = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    err.textContent = '';
+    try { await api('POST', '/api/downtime/fault-requests', { name: name.value, remarks: why.value }); toast('Request sent to the admin'); onDone(); }
+    catch (e) { err.textContent = e.message; }
+  } }, 'Send request');
+  return { el: h('div', {}, h('label', { class: 'f' }, 'New fault name', name), similar, h('label', { class: 'f', style: 'margin-top:10px' }, 'Why is it needed?', why), err), send, name };
+}
+function dtRequestFault(prefill) {
+  const f = dtRequestForm(prefill, () => d.close());
+  const d = dtModal(h('h2', {}, 'Ask the admin to add a fault'),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, 'The admin approves it and it gets the next fault number. Until then, pick the closest fault or save this stop later.'),
+    f.el, h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Cancel'), f.send));
+  f.name.focus();
+}
+async function viewDtFaults() {
+  await dtLoadMasters();
+  const d = await api('GET', '/api/downtime/fault-requests');
+  state.faultReqs = isAdmin() ? d.pending : 0;
+  const badge = document.getElementById('faultReqBadge'); if (badge) { badge.textContent = String(state.faultReqs || ''); badge.hidden = !state.faultReqs; }
+  const pill = (r) => h('span', { class: 'pill ' + (r.status === 'approved' ? '' : r.status === 'rejected' ? 'off' : 'wait') },
+    r.status === 'approved' ? `Approved · fault ${r.fault_no}` : r.status === 'rejected' ? 'Rejected' : 'Waiting for admin');
+  const when = (t) => (t ? dmy(t.slice(0, 10)) : '');
+  const pending = d.requests.filter(r => r.status === 'pending'), done = d.requests.filter(r => r.status !== 'pending');
+  const adminCard = (r) => {
+    const nm = h('input', { value: r.name, maxlength: 80 });
+    const note = h('input', { placeholder: 'Reason (shown to the person who asked)', maxlength: 200 });
+    const err = h('div', { class: 'err' });
+    return h('div', { class: 'reqcard' },
+      h('div', { class: 'row', style: 'justify-content:space-between' }, h('b', {}, r.name), pill(r)),
+      h('div', { class: 'muted', style: 'font-size:13px' }, `Asked by ${r.requested_by_name || 'someone'} on ${when(r.requested_at)}`, r.remarks ? ` · “${r.remarks}”` : ''),
+      h('div', { class: 'grid', style: 'margin-top:10px' }, h('label', { class: 'f' }, 'Fault name (correct the spelling if needed)', nm), h('label', { class: 'f' }, 'If rejecting, why?', note)), err,
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          try { const x = await api('POST', `/api/admin/fault-requests/${r.id}/approve`, { name: nm.value }); toast(`Added as fault ${x.no}`); route(); } catch (e) { err.textContent = e.message; } } }, '✓ Approve'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+          try { await api('POST', `/api/admin/fault-requests/${r.id}/reject`, { note: note.value }); toast('Request rejected'); route(); } catch (e) { err.textContent = e.message; } } }, 'Reject')));
+  };
+  const row = (r) => h('tr', {}, h('td', {}, h('b', {}, r.status === 'approved' ? `${r.fault_no} · ${r.name}` : r.name), r.remarks ? h('div', { class: 'muted' }, r.remarks) : null),
+    isAdmin() ? h('td', {}, r.requested_by_name || '') : null, h('td', { class: 'nw' }, when(r.requested_at)), h('td', {}, pill(r)),
+    h('td', { class: 'muted' }, r.status === 'rejected' ? (r.decision_note || '—') : r.decided_at ? `by ${r.decided_by_name || 'admin'} on ${when(r.decided_at)}` : ''));
+  const form = dtRequestForm('', () => route());
+  render(h('h1', {}, isAdmin() ? 'Fault requests' : 'Request a fault'),
+    h('p', { class: 'sub' }, isAdmin() ? 'People on the floor ask for faults that are missing from the list. Approve to add it with the next number, or reject with a reason.'
+      : 'Missing a fault in the list? Ask the admin to add it. You can see here when it is approved.'),
+    isAdmin() ? h('div', { class: 'card' }, h('h2', {}, pending.length ? `Waiting for you (${pending.length})` : 'Nothing waiting'),
+      pending.length ? pending.map(adminCard) : h('p', { class: 'muted' }, 'All requests are decided.'))
+      : h('div', { class: 'card dtcol' }, h('h2', {}, 'Ask for a new fault'), form.el, h('div', { class: 'row', style: 'margin-top:12px' }, form.send)),
+    h('div', { class: 'card' }, h('h2', {}, isAdmin() ? 'Decided' : 'Your requests'),
+      (isAdmin() ? done : d.requests).length ? h('div', { class: 'tablewrap' }, h('table', { class: 't' },
+        h('thead', {}, h('tr', {}, ['Fault', isAdmin() ? 'Asked by' : null, 'Asked on', 'Status', 'Note'].filter(Boolean).map(x => h('th', {}, x)))),
+        h('tbody', {}, (isAdmin() ? done : d.requests).map(row)))) : h('p', { class: 'muted' }, 'No requests yet.')));
+}
+
+Object.assign(routes, { dt: viewDt, 'dt-list': viewDtList, 'dt-report': viewDtReport, 'dt-faults': viewDtFaults, 'dt-import': viewDtImport });
+// Keep the admin's badge fresh.
+setTimeout(() => { if (state.me && isAdmin()) dtPendingFaults(); }, 1500);
+setInterval(() => { if (state.me && isAdmin()) dtPendingFaults(); }, 60000);
