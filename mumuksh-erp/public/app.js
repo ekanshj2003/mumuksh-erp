@@ -43,7 +43,7 @@ async function api(method, url, body) {
 }
 
 const state = { me: null, settings: {} };
-const isAdmin = () => state.me && state.me.role === 'admin';
+const isAdmin = () => !!(state.me && state.me.is_super);
 // Print a slip without opening a new window: load the print page in a hidden frame and print from there.
 function printDoc(url) {
   document.querySelectorAll('iframe.printframe').forEach(f => f.remove());
@@ -54,7 +54,14 @@ function printDoc(url) {
 }
 const printBtn = (url, label = 'Print', cls = 'btn small') => h('button', { class: cls, type: 'button', onclick: () => printDoc(url) }, label);
 const editedPill = (n) => h('span', { class: 'pill edited', title: 'Open the slip to see what was changed and why' }, n > 1 ? `Edited ×${n}` : 'Edited');
-const canDo = (p) => !!(state.me && (state.me.perms || []).includes(p));
+const canDo = (p) => !!(state.me && (state.me.is_super || (state.me.perms || []).includes(p)));
+// Which permission opens each screen (any one of the list is enough).
+const ROUTE_PERMS = {
+  dt: ['downtime'], 'dt-list': ['downtime_view'], 'dt-report': ['downtime_reports'], 'dt-faults': ['fault_request', 'fault_approve'], 'dt-import': ['downtime_import'],
+  slips: ['rm'], slip: ['rm'], move: ['rm'], new: ['plan'], issue: ['issue'], return: ['issue'], consumption: ['reports'],
+  masters: ['masters'], bom: ['bom'], materials: ['materials'], users: ['users'], activity: ['activity'], settings: ['settings'], password: ['__super'],
+};
+const canRoute = (k) => !ROUTE_PERMS[k] || ROUTE_PERMS[k].some(p => p === '__super' ? isAdmin() : canDo(p));
 
 // ---------- layout ----------
 function renderNav() {
@@ -75,26 +82,27 @@ function renderNav() {
   // Sidebar: one section per module. The module you are in is open; the others show only their name.
   const mod = moduleOf(cur), mods = myModules();
   const links = {
-    downtime: [['dt', '+ New stop'], ['dt-list', 'Entries'], canDo('downtime_reports') ? ['dt-report', 'Report'] : null,
-      ['dt-faults', isAdmin() ? 'Fault requests' : 'Request a fault'], isAdmin() ? ['dt-import', 'Import from Excel'] : null],
-    rm: [canDo('plan') ? ['new', '+ New order'] : null, ['slips', 'Orders & slips'], canDo('reports') ? ['consumption', 'Consumption'] : null],
-    masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['users', 'Users'], ['activity', 'Activity'], ['settings', 'Settings']],
+    downtime: [['dt', '+ New stop'], ['dt-list', 'Entries'], ['dt-report', 'Report'],
+      ['dt-faults', canDo('fault_approve') ? 'Fault requests' : 'Request a fault'], ['dt-import', 'Import from Excel']],
+    rm: [['new', '+ New order'], ['slips', 'Orders & slips'], ['consumption', 'Consumption']],
+    masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['users', 'Users & access'], ['activity', 'Activity'], ['settings', 'Settings']],
   };
+  for (const k in links) links[k] = links[k].filter(l => canRoute(l[0]));
   let pageLabel = '';
   const icon = (k) => { const s = h('span', { class: 'mi' }); s.innerHTML = MOD_ICON[k]; return s; };
   const items = [h('a', { href: '#/home', class: 'navtop' + (cur === 'home' ? ' active' : '') }, icon('home'), 'Dashboard')];
   for (const k of mods) {
     const open = k === mod;
-    items.push(h('a', { href: '#/' + MODULES[k].home, class: 'modhead' + (open ? ' open' : ''), style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
+    items.push(h('a', { href: '#/' + modHome(k), class: 'modhead' + (open ? ' open' : ''), style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
       icon(k), MODULES[k].label,
-      k === 'downtime' && isAdmin() && !open ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
+      k === 'downtime' && canDo('fault_approve') && !open ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
     if (open) {
       const sub = h('div', { class: 'modlinks', style: `--mc:${MOD_COLOR[k][0]}` });
       for (const l of links[k].filter(Boolean)) {
         const on = cur === l[0] || (l[0] === 'slips' && ['slip', 'issue', 'return', 'move'].includes(cur));
         if (on) pageLabel = l[1].replace('+ ', '');
         sub.append(h('a', { href: '#/' + l[0], class: on ? 'active' : '' }, l[1],
-          l[0] === 'dt-faults' && isAdmin() ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
+          l[0] === 'dt-faults' && canDo('fault_approve') ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
       }
       items.push(sub);
     }
@@ -122,23 +130,24 @@ const routes = {
   bom: viewBom, materials: viewMaterials, users: viewUsers, settings: viewSettings, masters: viewMasters,
   issue: (id) => viewMoveNew('issue', id), return: (id) => viewMoveNew('return', id), move: viewMove,
 };
-const adminRoutes = new Set(['bom', 'materials', 'users', 'settings', 'activity', 'password', 'masters', 'dt-import']);
 const rmRoutes = new Set(['slips', 'new', 'slip', 'issue', 'return', 'move', 'consumption']);
 // Operators and supervisors land on the Downtime Log; RM roles on their orders.
 // ---------- ERP modules ----------
 // Each module has its own screens; shared masters and admin live in their own section.
 const MODULES = {
-  downtime: { label: 'Downtime Log', home: 'dt', routes: ['dt', 'dt-list', 'dt-report', 'dt-faults', 'dt-import'], can: () => canDo('downtime'),
+  downtime: { label: 'Downtime Log', home: 'dt', routes: ['dt', 'dt-list', 'dt-report', 'dt-faults', 'dt-import'], can: () => MODULES.downtime.routes.some(canRoute),
     text: 'Machine stops by line and shift, live timer, Pareto and downtime % reports.' },
-  rm: { label: 'RM Issue', home: 'slips', routes: ['slips', 'new', 'slip', 'issue', 'return', 'move', 'consumption'], can: () => canDo('rm'),
+  rm: { label: 'RM Issue', home: 'slips', routes: ['slips', 'new', 'slip', 'issue', 'return', 'move', 'consumption'], can: () => MODULES.rm.routes.some(canRoute),
     text: 'Production orders, raw-material issue and return slips, consumption and BOM reconciliation.' },
-  masters: { label: 'Masters & admin', home: 'masters', routes: ['masters', 'bom', 'materials', 'users', 'activity', 'settings', 'password'], can: () => isAdmin(),
+  masters: { label: 'Masters & admin', home: 'masters', routes: ['masters', 'bom', 'materials', 'users', 'activity', 'settings', 'password'], can: () => ['masters', 'bom', 'materials', 'users', 'activity', 'settings'].some(canRoute),
     text: 'Shared lists used by every module: lines, shifts, employees, faults, materials, BOM. Users and settings.' },
 };
 const myModules = () => Object.keys(MODULES).filter(k => MODULES[k].can());
 const moduleOf = (key) => Object.keys(MODULES).find(k => MODULES[k].routes.includes(key)) || null;
 // Someone with one module goes straight into it; with more, they choose on the home screen.
-const homeRoute = () => { const m = myModules(); return m.length > 1 ? 'home' : m.length ? MODULES[m[0]].home : 'home'; };
+// A module opens on its usual first screen, or the first one this person may use.
+const modHome = (k) => canRoute(MODULES[k].home) ? MODULES[k].home : (MODULES[k].routes.find(r => canRoute(r) && r !== 'password') || MODULES[k].home);
+const homeRoute = () => { const m = myModules(); return m.length > 1 ? 'home' : m.length ? modHome(m[0]) : 'home'; };
 // Module icons (fixed SVG, no user data).
 const MOD_ICON = {
   downtime: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
@@ -159,11 +168,11 @@ async function viewHome() {
   const trendCard = h('div', { class: 'card' }, h('h2', {}, 'Daily downtime – last 14 days'), h('p', { class: 'muted' }, 'Loading…'));
   const tiles = m.map(k => {
     const ic = h('div', { class: 'ic' }); ic.innerHTML = MOD_ICON[k];
-    return h('a', { class: 'modtile', href: '#/' + MODULES[k].home, style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
+    return h('a', { class: 'modtile', href: '#/' + modHome(k), style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
       ic, h('b', {}, MODULES[k].label), h('span', { class: 'muted' }, MODULES[k].text), h('div', { class: 'stat' }, h('span', {}, 'Open module'), h('i', {}, '→')));
   });
   const reqNote = h('div', {});
-  if (isAdmin() && canDo('downtime')) dtPendingFaults().then(n => { if (n) reqNote.replaceChildren(h('a', { class: 'notice', href: '#/dt-faults' },
+  if (canDo('fault_approve')) dtPendingFaults().then(n => { if (n) reqNote.replaceChildren(h('a', { class: 'notice', href: '#/dt-faults' },
     h('b', {}, `${n} fault request${n > 1 ? 's' : ''} waiting for your approval`), h('span', {}, 'Review →'))); });
   render(h('div', { class: 'hero' }, h('div', {}, h('p', { class: 'hello' }, hello), h('p', { class: 'sub', style: 'margin:0' }, 'Here is how the plant is doing.')),
       canDo('downtime') ? h('a', { class: 'btn', href: '#/dt' }, '+ New stop') : canDo('plan') ? h('a', { class: 'btn', href: '#/new' }, '+ New order') : null),
@@ -215,9 +224,8 @@ async function route() {
   const k0 = location.hash.split('/')[1];
   if (!state.me) return k0 === 'install' ? viewInstall() : viewLogin();
   const [, key = homeRoute(), arg] = location.hash.split('/');
-  if ((adminRoutes.has(key) && !isAdmin()) || (key === 'new' && !canDo('plan')) || (['issue', 'return'].includes(key) && !canDo('issue')) || (key === 'consumption' && !canDo('reports'))
-    || (rmRoutes.has(key) && !canDo('rm')) || (['dt', 'dt-list', 'dt-faults'].includes(key) && !canDo('downtime')) || (key === 'dt-report' && !canDo('downtime_reports'))) {
-    if (key === homeRoute()) { render(h('div', { class: 'card err' }, 'Your role has no screens yet. Ask the admin.')); return; }
+  if (!canRoute(key)) {
+    if (key === homeRoute()) { render(h('div', { class: 'card err' }, 'You have no access yet. Ask the admin to tick what you need under Users & access.')); return; }
     location.hash = '#/' + homeRoute(); return; }
   render(h('p', { class: 'muted' }, 'Loading…'));
   try { await (routes[key] || routes[homeRoute()])(arg); }
@@ -453,7 +461,7 @@ async function viewNew() {
 async function viewSlip(id) {
   const [s, masters] = await Promise.all([api('GET', '/api/slips/' + id), api('GET', '/api/masters')]);
   const cancelled = s.status === 'Cancelled';
-  const P = canDo('plan') && !cancelled && (isAdmin() || s.status !== 'Completed');
+  const P = canDo('plan') && !cancelled && (canDo('unlock') || s.status !== 'Completed');
   const SR = canDo('see_required'); // Admin and Plant Manager also see the original Qty required
   const I = canDo('issue') && !cancelled;
   const plan = planFields(s, P, masters, { productId: () => s.product_id });
@@ -496,7 +504,7 @@ async function viewSlip(id) {
   };
 
   const active = s.movements.filter(m => !m.cancelled_at);
-  const canIssueNow = I && (s.status !== 'Completed' || isAdmin());
+  const canIssueNow = I && (s.status !== 'Completed' || canDo('unlock'));
   const canReturnNow = I && active.some(m => m.type === 'issue');
   const moveTable = s.movements.length ? h('div', { class: 'tablewrap' }, h('table', { class: 't' },
     h('thead', {}, h('tr', {}, ['Slip No.', 'Type', 'Date', 'Time', 'Issued to / Returned by', 'Materials', 'Status', ''].map(x => h('th', {}, x)))),
@@ -507,15 +515,15 @@ async function viewSlip(id) {
       h('td', { class: 'num' }, printBtn('/print-move.html?id=' + m.id, 'Print', 'btn small ghost')))))))
     : h('p', { class: 'muted' }, canIssueNow ? 'No issue slips yet. Click “+ Issue slip” to issue material.' : 'No issue slips yet.');
 
-  const cancelBtn = canDo('cancel') && !cancelled && (isAdmin() || s.status === 'Planned')
+  const cancelBtn = canDo('cancel') && !cancelled && (canDo('unlock') || s.status === 'Planned')
     ? h('button', { class: 'btn danger', onclick: async () => {
       const reason = prompt(`Cancel production order ${s.slip_no}? Write the reason:`);
       if (reason === null) return;
       try { await api('POST', `/api/slips/${s.id}/cancel`, { reason }); toast('Order cancelled'); route(); } catch (e) { toast(e.message, true); }
     } }, 'Cancel order') : null;
-  const cancelHint = canDo('cancel') && !isAdmin() && !cancelled && s.status !== 'Planned'
+  const cancelHint = canDo('cancel') && !canDo('unlock') && !cancelled && s.status !== 'Planned'
     ? h('span', { class: 'muted', style: 'font-size:12px' }, 'Material is already issued, so only Admin can cancel this order.') : null;
-  const restoreBtn = isAdmin() && cancelled ? h('button', { class: 'btn ghost', onclick: async () => {
+  const restoreBtn = canDo('unlock') && cancelled ? h('button', { class: 'btn ghost', onclick: async () => {
     try { await api('POST', `/api/slips/${s.id}/restore`, {}); toast('Order restored'); route(); } catch (e) { toast(e.message, true); }
   } }, 'Restore order') : null;
   const del = canDo('delete') ? h('button', { class: 'btn danger', onclick: async () => {
@@ -547,7 +555,7 @@ async function viewSlip(id) {
     cancelled ? h('div', { class: 'check warn', style: 'margin-bottom:16px' },
       h('b', {}, 'Cancelled'), ` on ${when(s.cancelled_at)} by ${s.cancelled_by_name || '—'}: ${s.cancel_reason || ''}. `,
       'It is left out of the Consumption report and cannot be edited.') : null,
-    !cancelled && canDo('plan') && !isAdmin() && s.status === 'Completed'
+    !cancelled && canDo('plan') && !canDo('unlock') && s.status === 'Completed'
       ? h('div', { class: 'check', style: 'margin-bottom:16px' }, 'This order is completed, so the plan is locked. Ask Admin if it needs a change.') : null,
     h('div', { class: 'card' }, h('h2', {}, 'Production plan', who('Plant Manager fills this', P)),
       h('div', { class: 'grid', style: 'margin-bottom:12px' }, h('label', { class: 'f' }, 'Planned qty (pcs)', planned)),
@@ -646,7 +654,7 @@ async function viewMove(id) {
   const isIssue = m.type === 'issue';
   const o = m.order || {};
   const kg = m.lines.filter(l => l.unit === 'kg').reduce((a, l) => a + l.qty, 0);
-  const allowed = canDo('issue') && !m.cancelled_at && o.status !== 'Cancelled' && (isAdmin() || (m.doc_date === today() && o.status !== 'Completed'));
+  const allowed = canDo('issue') && !m.cancelled_at && o.status !== 'Cancelled' && (canDo('unlock') || (m.doc_date === today() && o.status !== 'Completed'));
   const canCancel = allowed;
   const cancelBtn = canCancel ? h('button', { class: 'btn danger', onclick: async () => {
     const reason = prompt(`Cancel ${m.doc_no}? Its quantities will be taken off the order. Write the reason:`);
@@ -744,7 +752,7 @@ async function viewMove(id) {
       h('tfoot', {}, h('tr', {}, h('td', { colspan: 6, style: 'text-align:right' }, 'Total (kg items)'), h('td', { class: 'num' }, fmt(kg)), h('td', {})))))),
     histCard,
     h('div', { class: 'row' }, h('span', { class: 'spacer' }), cancelBtn,
-      !allowed && canDo('issue') && !isAdmin() && !m.cancelled_at ? h('span', { class: 'muted', style: 'font-size:12px' }, 'Only slips made today (before the production report) can be edited or cancelled by the store. Ask Admin for older ones.') : null));
+      !allowed && canDo('issue') && !canDo('unlock') && !m.cancelled_at ? h('span', { class: 'muted', style: 'font-size:12px' }, 'Only slips made today (before the production report) can be edited or cancelled by the store. Ask Admin for older ones.') : null));
 }
 
 const ACTIONS = { slip_created: 'Order created', slip_changed: 'Order changed', slip_cancelled: 'Order cancelled', slip_restored: 'Order restored',
@@ -897,7 +905,7 @@ async function viewConsumption() {
   [from, to, prod, shift, mach].forEach(el => el.addEventListener('change', load));
   render(
     h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'Consumption'),
-      h('p', { class: 'sub' }, isAdmin() ? 'Raw material used, and how it compares with the BOM.' : 'Raw material planned, issued, returned and consumed.')),
+      h('p', { class: 'sub' }, canDo('reconcile') ? 'Raw material used, and how it compares with the BOM.' : 'Raw material planned, issued, returned and consumed.')),
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn ghost noprint', onclick: csv }, '⬇ Excel (CSV)'), h('button', { class: 'btn ghost noprint', onclick: () => window.print() }, 'Print')),
     h('div', { class: 'card noprint' },
@@ -1231,75 +1239,215 @@ async function viewMaterials() {
       h('thead', {}, h('tr', {}, ['Material', 'Unit', 'Used in', 'Status', ''].map(x => h('th', {}, x)))), h('tbody', {}, rows)))));
 }
 
-const ROLE_INFO = [
-  ['admin', 'Admin', 'Everything: BOM master, users and passwords, settings, plan, issue, cancel any slip, delete slips, full reconciliation, activity log'],
-  ['plant_manager', 'Plant Manager', 'Creates the production plan per shift, edits plan and planned qty, cancels slips before material is issued, prints slips. Downtime Log: same as Supervisor'],
-  ['store_manager', 'Store Manager', 'Enters qty issued, returned, waste and the production report, prints slips'],
-  ['supervisor', 'Supervisor', 'Downtime Log: enters stops, edits and deletes entries, marks whole shifts shut down, adds operator names, sees reports. No RM Issue screens'],
-  ['operator', 'Operator', 'Downtime Log: enters stops and runs the live timer, sees entries and reports. Cannot edit or delete. No RM Issue screens'],
-];
-const roleLabel = (k) => (ROLE_INFO.find(r => r[0] === k) || [k, k])[1];
-async function viewUsers(arg) {
-  const users = await api('GET', '/api/admin/users');
-  const roleSel = (cur) => { const s = h('select', {}, ROLE_INFO.map(([k, l]) => h('option', { value: k }, l))); s.value = cur; return s; };
-  const err = h('div', { class: 'err' });
+// ---------- Users & access: one person at a time, a grid of ticks per module ----------
+const UA = { sel: null, draft: null, q: '', fStatus: '', fTpl: '', collapsed: new Set(), effective: false, meta: null, users: [] };
+const uaStatus = (u) => !u.active ? 'disabled' : (u.is_super || u.perms.length) ? 'access' : 'none';
+const uaInitials = (u) => (u.name || u.username).split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+const uaSame = (a, b) => a.is_super === b.is_super && [...a.perms].sort().join() === [...b.perms].sort().join();
+const uaDirty = () => !!(UA.draft && UA.sel && !uaSame(UA.draft, UA.sel));
+const ACTS = ['view', 'add', 'edit', 'delete'];
 
-  // Edit one user
-  const editing = arg ? users.find(u => u.id === Number(arg)) : null;
-  let editCard = null;
-  if (editing) {
-    const self = editing.id === state.me.id;
-    const nm = h('input', { value: editing.name });
-    const rs = roleSel(editing.role); rs.disabled = self;
-    const st = h('select', { disabled: self }, h('option', { value: '1' }, 'Active'), h('option', { value: '0' }, 'Disabled (cannot log in)'));
-    st.value = editing.active ? '1' : '0';
-    const pw = h('input', { type: 'password', placeholder: 'Leave blank to keep the current password', autocomplete: 'new-password' });
-    const eerr = h('div', { class: 'err' });
-    editCard = h('div', { class: 'card', style: 'border:2px solid var(--navy)' }, h('h2', {}, `Edit user: ${editing.username}`),
-      h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Name', nm), h('label', { class: 'f' }, 'Role', rs),
-        h('label', { class: 'f' }, 'Status', st), h('label', { class: 'f' }, 'New password (6+)', pw)),
-      self ? h('p', { class: 'muted', style: 'font-size:12px' }, 'You can’t change your own role or disable yourself. To change your own password use “Password” at the top right.') : null,
-      eerr,
-      h('div', { class: 'row', style: 'margin-top:10px' },
-        h('button', { class: 'btn', onclick: async () => {
-          eerr.textContent = '';
-          const body = { name: nm.value };
-          if (!self) Object.assign(body, { role: rs.value, active: st.value === '1' });
-          if (pw.value) { if (self) { eerr.textContent = 'Use “Password” at the top right for your own password.'; return; } body.password = pw.value; }
-          try { await api('PUT', '/api/admin/users/' + editing.id, body); toast('User saved'); location.hash = '#/users'; }
-          catch (e) { eerr.textContent = e.message; }
-        } }, 'Save user'),
-        h('a', { class: 'btn ghost', href: '#/users' }, 'Close')));
+async function viewUsers(arg) {
+  let keep = null;
+  if (uaDirty() && Number(arg) !== UA.sel.id) {
+    if (confirm(`You have unsaved access changes for ${UA.sel.name || UA.sel.username}. Leave without saving?`)) UA.draft = null;
+    else { keep = UA.draft; arg = String(UA.sel.id); history.replaceState(null, '', '#/users/' + arg); }
+  }
+  const [users, meta] = await Promise.all([api('GET', '/api/admin/users'), UA.meta ? UA.meta : api('GET', '/api/admin/permissions')]);
+  UA.meta = meta; UA.users = users;
+  const pick = users.find(u => u.id === Number(arg)) || (UA.sel && users.find(u => u.id === UA.sel.id)) || users.find(u => u.id === state.me.id) || users[0];
+  UA.sel = pick; UA.draft = keep || { is_super: pick.is_super, perms: [...pick.perms] };
+
+  const q = h('input', { type: 'search', placeholder: 'Search name or username', value: UA.q, oninput: () => { UA.q = q.value; drawList(); } });
+  const fs = h('select', { onchange: () => { UA.fStatus = fs.value; drawList(); } },
+    [['', 'All status'], ['access', 'Has access'], ['none', 'No access'], ['disabled', 'Disabled']].map(([v, l]) => h('option', { value: v }, l)));
+  fs.value = UA.fStatus;
+  const ft = h('select', { onchange: () => { UA.fTpl = ft.value; drawList(); } }, h('option', { value: '' }, 'All templates'),
+    meta.templates.map(t => h('option', { value: t.key }, t.label)), h('option', { value: 'custom' }, 'Custom access'));
+  ft.value = UA.fTpl;
+  const listBox = h('div', { class: 'ualist' });
+  const count = h('div', { class: 'uacount muted' });
+  const panel = h('div', { class: 'uapanel card' });
+
+  function drawList() {
+    const term = UA.q.trim().toLowerCase();
+    const shown = users.filter(u => (!term || `${u.name} ${u.username}`.toLowerCase().includes(term))
+      && (!UA.fStatus || uaStatus(u) === UA.fStatus) && (!UA.fTpl || u.template === UA.fTpl));
+    count.textContent = `${shown.length} of ${users.length} users`;
+    listBox.replaceChildren(...(shown.length ? shown.map(u => {
+      const st = uaStatus(u);
+      return h('a', { href: '#/users/' + u.id, class: 'uaitem' + (u.id === UA.sel.id ? ' on' : '') },
+        h('span', { class: 'uaav' + (u.is_super ? ' sup' : '') }, uaInitials(u)),
+        h('span', { class: 'uawho' }, h('b', {}, u.name || u.username, u.id === state.me.id ? h('span', { class: 'muted' }, ' (you)') : null),
+          h('small', {}, `@${u.username} · ${u.template_label}`)),
+        h('span', { class: 'uabadge ' + (u.is_super ? 'sup' : st) }, u.is_super && u.active ? 'Super Admin' : st === 'access' ? 'Has access' : st === 'none' ? 'No access' : 'Disabled'));
+    }) : [h('p', { class: 'muted', style: 'padding:12px' }, 'No one matches.')]));
   }
 
-  const un = h('input', { placeholder: 'username', autocomplete: 'off' });
+  function drawPanel() {
+    const u = UA.sel, d = UA.draft, self = u.id === state.me.id, superMe = isAdmin();
+    const has = (p) => d.is_super || d.perms.includes(p);
+    const set = (p, on) => { const s = new Set(d.perms); on ? s.add(p) : s.delete(p); d.perms = [...s]; };
+    const setRow = (r, a, on) => {
+      set(r[a], on);
+      // Add / edit / delete need the screen to be visible; taking View away takes the rest of that row with it.
+      if (on && a !== 'view' && r.view) set(r.view, true);
+      if (!on && a === 'view') ACTS.slice(1).forEach(x => r[x] && set(r[x], false));
+    };
+    const locked = d.is_super;
+    const lockedReason = !superMe && u.is_super ? 'Only a Super Admin can change another Super Admin.' : null;
+    const redraw = () => drawPanel();
+
+    const sw = h('input', { type: 'checkbox', checked: d.is_super, disabled: !superMe || self, onchange: () => { d.is_super = sw.checked; if (!sw.checked && !d.perms.length) d.perms = []; redraw(); } });
+    const tplSel = h('select', { disabled: locked || !!lockedReason, onchange: () => {
+      const t = meta.templates.find(x => x.key === tplSel.value); if (!t) return;
+      if (t.key === 'admin') { if (superMe && !self) { d.is_super = true; } else { toast('Only a Super Admin can give Super Admin', true); } }
+      else d.perms = [...t.perms];
+      redraw(); } }, h('option', { value: '' }, 'Apply template…'), meta.templates.filter(t => t.key !== 'admin' || superMe).map(t => h('option', { value: t.key }, t.label)));
+    const allPerms = meta.modules.flatMap(m => m.rows.flatMap(r => ACTS.map(a => r[a]).filter(Boolean)));
+    const dirty = uaDirty();
+    const err = h('div', { class: 'err' });
+
+    const colAll = (rows, a) => {
+      const ps = rows.map(r => r[a]).filter(Boolean);
+      if (!ps.length) return h('span', { class: 'muted' }, '');
+      const box = h('input', { type: 'checkbox', title: 'Tick / untick the whole column', disabled: locked || !!lockedReason,
+        checked: ps.every(has), onchange: () => { rows.forEach(r => r[a] && setRow(r, a, box.checked)); redraw(); } });
+      box.indeterminate = !locked && ps.some(has) && !ps.every(has);
+      return h('label', { class: 'uaall' }, box, 'all');
+    };
+    const body = [];
+    for (const m of meta.modules) {
+      const rows = UA.effective ? m.rows.filter(r => ACTS.some(a => r[a] && has(r[a]))) : m.rows;
+      if (!rows.length) continue;
+      const closed = UA.collapsed.has(m.module);
+      const n = m.rows.flatMap(r => ACTS.map(a => r[a]).filter(Boolean)), on = n.filter(has).length;
+      body.push(h('tr', { class: 'uamod' },
+        h('td', {}, h('button', { class: 'uachev', type: 'button', onclick: () => { closed ? UA.collapsed.delete(m.module) : UA.collapsed.add(m.module); redraw(); } }, closed ? '▸' : '▾'),
+          h('b', {}, m.module), h('span', { class: 'uacnt' + (on ? ' on' : '') }, `${on}/${n.length}`)),
+        ...ACTS.map(a => h('td', { class: 'c' }, colAll(m.rows, a)))));
+      if (closed) continue;
+      for (const r of rows) body.push(h('tr', {}, h('td', { class: 'uasub' }, r.label),
+        ...ACTS.map(a => h('td', { class: 'c' }, r[a] ? (() => {
+          const b = h('input', { type: 'checkbox', checked: has(r[a]), disabled: locked || !!lockedReason, title: `${m.module} › ${r.label} › ${a}`,
+            onchange: () => { setRow(r, a, b.checked); redraw(); } });
+          return b; })() : h('span', { class: 'uana' }, '—')))));
+    }
+
+    // Account details (name, status, password) save on their own button.
+    const nm = h('input', { value: u.name });
+    const pw = h('input', { type: 'password', placeholder: 'New password (6+), blank = keep', autocomplete: 'new-password' });
+    const act = h('input', { type: 'checkbox', checked: u.active, disabled: self });
+    const aerr = h('div', { class: 'err' });
+
+    panel.replaceChildren(...[
+      h('div', { class: 'uahead' },
+        h('span', { class: 'uaav big' + (u.is_super ? ' sup' : '') }, uaInitials(u)),
+        h('div', { style: 'flex:1;min-width:0' }, h('h2', { style: 'margin:0' }, u.name || u.username),
+          h('div', { class: 'muted' }, `@${u.username} · ${d.is_super ? 'Super Admin' : u.template_label}${u.active ? '' : ' · Disabled'}`)),
+        dirty ? h('span', { class: 'uadirty' }, '● Unsaved') : null,
+        h('button', { class: 'btn', type: 'button', disabled: !dirty, onclick: async () => {
+          err.textContent = '';
+          try {
+            await api('PUT', '/api/admin/users/' + u.id, d.is_super ? { is_super: true } : { is_super: false, perms: d.perms });
+            toast('Access saved'); UA.draft = null;
+            if (self) state.me = null; route();
+          } catch (e) { err.textContent = e.message; }
+        } }, 'Save')),
+      lockedReason ? h('div', { class: 'lock' }, lockedReason) : null,
+      h('div', { class: 'uatools' },
+        h('label', { class: 'dtswitch' + (!superMe || self ? ' dis' : ''), title: self ? 'You can’t remove your own Super Admin' : !superMe ? 'Only a Super Admin can change this' : '' },
+          sw, h('span', {}, h('b', {}, 'Super Admin'), ' – everything, in every module')),
+        tplSel,
+        h('button', { class: 'btn small ghost', type: 'button', disabled: locked || !!lockedReason, onclick: () => { d.perms = [...allPerms]; redraw(); } }, 'Grant all'),
+        h('button', { class: 'btn small ghost', type: 'button', disabled: locked || !!lockedReason, onclick: () => { d.perms = []; redraw(); } }, 'Revoke all'),
+        h('button', { class: 'btn small ghost' + (UA.effective ? ' on' : ''), type: 'button', title: 'Show only what this person can do', onclick: () => { UA.effective = !UA.effective; redraw(); } },
+          UA.effective ? 'Show all rows' : 'Effective view'),
+        dirty ? h('button', { class: 'link', type: 'button', onclick: () => { UA.draft = { is_super: u.is_super, perms: [...u.perms] }; redraw(); } }, 'Undo changes') : null),
+      d.is_super ? h('div', { class: 'infobox' }, 'Super Admin can do everything below, in every module, including anything added later. Turn the switch off to choose ticks one by one.') : null,
+      err,
+      h('div', { class: 'tablewrap' }, h('table', { class: 't uagrid' + (locked ? ' locked' : '') },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Module / screen'), ...ACTS.map(a => h('th', { class: 'c', 'data-s': a[0].toUpperCase() }, a.toUpperCase())))),
+        h('tbody', {}, body.length ? body : [h('tr', {}, h('td', { colspan: 5, class: 'muted' }, 'No access ticked yet.'))]))),
+      h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 0' }, 'Ticking Add, Edit or Delete also ticks View. Changes apply on the person’s next click – no need to log them out.'),
+      h('details', { class: 'uaacct' }, h('summary', {}, 'Account – name, password, enable / disable'),
+        h('div', { class: 'grid', style: 'margin-top:10px' }, h('label', { class: 'f' }, 'Name', nm), h('label', { class: 'f' }, 'Reset password', pw)),
+        h('label', { class: 'dtswitch' + (self ? ' dis' : ''), style: 'margin-top:10px' }, act, h('span', {}, h('b', {}, 'Can log in'), self ? ' – you can’t disable yourself' : ' – untick to disable (logs them out)')),
+        aerr,
+        h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+          aerr.textContent = '';
+          const b = { name: nm.value }; if (!self) b.active = act.checked;
+          if (pw.value) { if (self) { aerr.textContent = 'Use “Password” in the sidebar for your own password.'; return; } b.password = pw.value; }
+          try { await api('PUT', '/api/admin/users/' + u.id, b); toast('Account saved'); UA.draft = null; route(); } catch (e) { aerr.textContent = e.message; }
+        } }, 'Save account')))].filter(Boolean));
+    drawList();
+  }
+
+  const top = h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+    h('button', { class: 'btn', type: 'button', onclick: () => uaAddUser(meta) }, '+ Add user'),
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => uaTemplates(meta) }, 'Role templates'),
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => uaBulk(meta, users) }, 'Bulk apply'),
+    canDo('activity') ? h('a', { class: 'btn ghost', href: '#/activity' }, 'Audit log') : null);
+  render(h('div', { class: 'uatop' }, h('div', {}, h('h1', {}, 'Users & access'),
+    h('p', { class: 'sub' }, 'Choose a person, tick what they can view, add, edit and delete in each module, then Save.')), top),
+    h('div', { class: 'uam' }, h('div', { class: 'uaside card' }, q, h('div', { class: 'row', style: 'gap:6px;margin-top:8px' }, fs, ft), count, listBox), panel));
+  drawPanel();
+  if (arg && window.innerWidth < 900) panel.scrollIntoView({ block: 'start' });
+}
+window.addEventListener('beforeunload', (e) => { if (location.hash.startsWith('#/users') && uaDirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+function uaAddUser(meta) {
+  const un = h('input', { placeholder: 'e.g. ramesh', autocomplete: 'off' });
   const nm = h('input', { placeholder: 'Full name' });
-  const pw = h('input', { type: 'password', placeholder: 'Password (6+)', autocomplete: 'new-password' });
-  const role = roleSel('plant_manager');
-  const rows = users.map(u => h('tr', {},
-    h('td', {}, h('b', {}, u.username), u.id === state.me.id ? h('span', { class: 'muted' }, ' (you)') : null), h('td', {}, u.name),
-    h('td', {}, h('span', { class: 'pill' + (u.role === 'admin' ? ' admin' : '') }, roleLabel(u.role))),
-    h('td', {}, u.active ? h('span', { class: 'pill' }, 'Active') : h('span', { class: 'pill off' }, 'Disabled')),
-    h('td', { class: 'num' }, h('a', { class: 'btn small ghost', href: '#/users/' + u.id }, 'Edit'))));
-  render(h('h1', {}, 'Users'), h('p', { class: 'sub' }, 'Give each person the role that matches their job. Only Admin can set or reset passwords.'),
-    lockNote('Admin only.'),
-    editCard,
-    h('div', { class: 'card' }, h('h2', {}, 'Who can do what'),
-      h('div', { class: 'tablewrap' }, h('table', { class: 't' },
-        h('thead', {}, h('tr', {}, ['Role', 'Can do'].map(x => h('th', {}, x)))),
-        h('tbody', {}, ROLE_INFO.map(([, l, d]) => h('tr', {}, h('td', {}, h('b', {}, l)), h('td', {}, d)))))),
-      h('p', { class: 'muted', style: 'font-size:12px;margin:10px 0 0' }, 'Everyone can see and print slips and open the Consumption tab. Only Admin sees the BOM and the BOM-vs-actual reconciliation.')),
-    h('div', { class: 'card' }, h('h2', {}, 'Add user'),
-      h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Username', un), h('label', { class: 'f' }, 'Name', nm),
-        h('label', { class: 'f' }, 'Password', pw), h('label', { class: 'f' }, 'Role', role)),
-      h('br'), err, h('button', { class: 'btn', onclick: async () => {
+  const pw = h('input', { type: 'password', placeholder: '6+ characters', autocomplete: 'new-password' });
+  const tpl = h('select', {}, meta.templates.filter(t => t.key !== 'admin' || isAdmin()).map(t => h('option', { value: t.key }, t.label)), h('option', { value: 'custom' }, 'No access yet (tick later)'));
+  tpl.value = 'operator';
+  const err = h('div', { class: 'err' });
+  const dlg = dtModal(h('h2', {}, 'Add user'),
+    h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Username', un), h('label', { class: 'f' }, 'Name', nm),
+      h('label', { class: 'f' }, 'Password', pw), h('label', { class: 'f' }, 'Start from template', tpl)),
+    h('p', { class: 'muted', style: 'font-size:12px' }, 'You can adjust the ticks right after adding.'), err,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:10px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
         err.textContent = '';
-        try { await api('POST', '/api/admin/users', { username: un.value, name: nm.value, password: pw.value, role: role.value }); toast('User added'); route(); }
-        catch (e) { err.textContent = e.message; }
-      } }, 'Add user')),
-    h('div', { class: 'card' }, h('div', { class: 'tablewrap' }, h('table', { class: 't' },
-      h('thead', {}, h('tr', {}, ['Username', 'Name', 'Role', 'Status', ''].map(x => h('th', {}, x)))), h('tbody', {}, rows)))));
-  if (editCard) editCard.scrollIntoView({ block: 'start' });
+        try { const r = await api('POST', '/api/admin/users', { username: un.value, name: nm.value, password: pw.value, template: tpl.value });
+          toast('User added'); dlg.close(); UA.draft = null; location.hash = '#/users/' + r.id; } catch (e) { err.textContent = e.message; }
+      } }, 'Add user')));
+  un.focus();
+}
+
+function uaTemplates(meta) {
+  const label = (p) => { for (const m of meta.modules) for (const r of m.rows) for (const a of ACTS) if (r[a] === p) return `${r.label} (${a})`; return p; };
+  const dlg = dtModal(h('h2', {}, 'Role templates'),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, 'A template is a starting set of ticks. Apply it to a person, then add or remove ticks for that person only.'),
+    h('div', { style: 'max-height:60vh;overflow:auto' }, meta.templates.map(t => h('div', { class: 'uatpl' }, h('b', {}, t.label),
+      h('div', { class: 'muted' }, t.key === 'admin' ? 'Everything, in every module.' : meta.modules.map(m => {
+        const ps = t.perms.filter(p => m.rows.some(r => ACTS.some(a => r[a] === p)));
+        return ps.length ? `${m.module}: ${ps.map(label).join(', ')}` : null; }).filter(Boolean).join(' · ') || 'Nothing')))),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close')));
+}
+
+function uaBulk(meta, users) {
+  const tpl = h('select', {}, meta.templates.filter(t => t.key !== 'admin').map(t => h('option', { value: t.key }, t.label)));
+  const pickable = users.filter(u => !u.is_super && u.id !== state.me.id);
+  const boxes = pickable.map(u => ({ u, b: h('input', { type: 'checkbox' }) }));
+  const err = h('div', { class: 'err' });
+  const dlg = dtModal(h('h2', {}, 'Bulk apply a template'),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, 'Replaces the ticks of every chosen person with the template. Super Admins are not listed.'),
+    h('label', { class: 'f' }, 'Template', tpl),
+    h('div', { class: 'uabulk' }, pickable.length ? boxes.map(({ u, b }) => h('label', {}, b, ` ${u.name || u.username} `, h('span', { class: 'muted' }, `@${u.username} · ${u.template_label}`)))
+      : h('p', { class: 'muted' }, 'No one to change.')), err,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn', type: 'button', onclick: async (e) => {
+        const chosen = boxes.filter(x => x.b.checked).map(x => x.u);
+        if (!chosen.length) { err.textContent = 'Tick at least one person.'; return; }
+        const t = meta.templates.find(x => x.key === tpl.value);
+        if (!confirm(`Give ${chosen.length} ${chosen.length > 1 ? 'people' : 'person'} exactly the ${t.label} ticks?`)) return;
+        e.target.disabled = true;
+        try { for (const u of chosen) await api('PUT', '/api/admin/users/' + u.id, { perms: t.perms });
+          toast(`${t.label} applied to ${chosen.length}`); dlg.close(); UA.draft = null; route(); }
+        catch (x) { err.textContent = x.message; e.target.disabled = false; }
+      } }, 'Apply')));
 }
 
 // ---------- Shared masters (admin): machines / lines, shifts, employees, fault list ----------
@@ -1393,15 +1541,17 @@ async function viewMasters(tab) {
 
   // Fault list
   const faults = await api('GET', '/api/admin/faults');
-  const nm = h('input', { placeholder: 'e.g. Glue issue' }), cat = h('input', { placeholder: 'optional, e.g. Glue system' }), rm = h('input', { placeholder: 'optional' });
+  const catNames = [...new Set(faults.map(f => (f.category || '').trim()).filter(Boolean))].sort();
+  const dl = h('datalist', { id: 'faultCats' }, [...new Set([...catNames, ...FAULT_CATS.map(c => c[0])])].map(c => h('option', { value: c })));
+  const nm = h('input', { placeholder: 'e.g. Glue issue' }), cat = h('input', { placeholder: 'optional, e.g. Glue & sealing', list: 'faultCats' }), rm = h('input', { placeholder: 'optional' });
   const rows = faults.map(f => {
-    const n = h('input', { value: f.name }), c = h('input', { value: f.category || '', style: 'width:140px' }), r = h('input', { value: f.remarks || '' });
+    const n = h('input', { value: f.name }), c = h('input', { value: f.category || '', style: 'width:160px', list: 'faultCats' }), r = h('input', { value: f.remarks || '' });
     return h('tr', {}, h('td', {}, h('b', {}, f.no)), h('td', {}, n), h('td', {}, c), h('td', {}, r), h('td', {}, activePill(f.active, 'Off')),
       h('td', { class: 'num', style: 'white-space:nowrap' },
         h('button', { class: 'btn small ghost', onclick: guard(async () => { await api('PUT', '/api/admin/faults/' + f.no, { name: n.value, category: c.value, remarks: r.value }); toast('Saved'); }) }, 'Save'), ' ',
         h('button', { class: 'btn small ghost', onclick: guard(async () => { await api('PUT', '/api/admin/faults/' + f.no, { active: !f.active }); route(); }) }, f.active ? 'Switch off' : 'Switch on')));
   });
-  render(head, h('div', { class: 'card' }, h('h2', {}, 'Add fault'),
+  render(head, dl, faultCatCard(faults, catNames), h('div', { class: 'card' }, h('h2', {}, 'Add fault'),
     h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Fault name', nm), h('label', { class: 'f' }, 'Category', cat), h('label', { class: 'f' }, 'Remarks', rm)),
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: guard(async () => {
       const r = await api('POST', '/api/admin/faults', { name: nm.value, category: cat.value, remarks: rm.value }); toast(`Fault ${r.no} added`); route(); }) }, 'Add fault'))),
@@ -1409,6 +1559,66 @@ async function viewMasters(tab) {
     h('div', { class: 'card' }, h('h2', {}, `Fault list (${faults.filter(f => f.active).length} active)`),
       h('p', { class: 'muted', style: 'font-size:12px;margin-top:-6px' }, 'Used by the Downtime Log. Fault numbers never change; switch a fault off instead of deleting it.'),
       faults.length ? table(['No.', 'Fault name', 'Category', 'Remarks', 'Status', ''], rows) : h('p', { class: 'muted' }, 'No faults yet. Paste them from the Downtime Excel’s Fault List sheet.')));
+}
+
+// ---------- Fault categories ----------
+// Suggested groups, matched on the fault name. Only a suggestion: the admin sees every one before it is saved.
+const FAULT_CATS = [
+  ['Power & air', /\bpower\b|air issue|air pressure|compressor/i],
+  ['Planned stop', /maintenance|machine stop|clean|sampling|trial|holiday|festival/i],
+  ['Changeover & setup', /change|set ?up|setting|ready/i],
+  ['Raw material', /\brm\b|raw material|pulp|material/i],
+  ['Cutters', /cutter|knife/i],
+  ['Mechanical', /bearing|ring belt|gear|chain/i],
+  ['Line break & jam', /break|jam|wrap|wound/i],
+  ['Glue & sealing', /glue|weld|seal|gun temp|wetness|hot melt/i],
+  ['Electrical & controls', /servo|cpu|plc|solenoid|electric|alarm|sensor|motor|hmi|vfd/i],
+  ['People & quality', /manpower|operator|quality|qc/i],
+];
+const suggestCat = (f) => (FAULT_CATS.find(([, re]) => re.test(f.name)) || ['Mechanical'])[0];
+function faultCatCard(faults, catNames) {
+  const empty = faults.filter(f => !(f.category || '').trim());
+  const counts = catNames.map(c => [c, faults.filter(f => (f.category || '').trim() === c).length]);
+  const nos = h('input', { placeholder: 'e.g. 3-7, 37, 38' }), cc = h('input', { placeholder: 'Category', list: 'faultCats' });
+  const err = h('div', { class: 'err' });
+  const parseNos = (txt) => { const out = new Set(); for (const part of txt.split(/[,\s]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part); if (!m) throw new Error(`“${part}” is not a fault number or range`);
+    const a = Number(m[1]), b = Number(m[2] || m[1]); for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.add(i); }
+    return [...out].filter(n => faults.some(f => f.no === n)); };
+  return h('div', { class: 'card' }, h('h2', {}, 'Fault categories'),
+    h('p', { class: 'muted', style: 'margin-top:-8px;font-size:13px' }, 'The Downtime report groups lost time by these categories. Each fault has one category.'),
+    counts.length ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:10px' }, counts.map(([c, n]) => h('span', { class: 'pill' }, `${c} · ${n}`)),
+      empty.length ? h('span', { class: 'pill off' }, `No category · ${empty.length}`) : null)
+      : h('p', { class: 'infobox' }, `None of the ${faults.length} faults has a category yet.`),
+    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:flex-end' },
+      empty.length ? h('button', { class: 'btn', type: 'button', onclick: () => faultSuggest(empty) }, `Suggest categories for ${empty.length} fault${empty.length > 1 ? 's' : ''}`) : null,
+      h('label', { class: 'f', style: 'min-width:160px' }, 'Fault numbers', nos), h('label', { class: 'f', style: 'min-width:180px' }, 'Category', cc),
+      h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+        err.textContent = '';
+        try { const list = parseNos(nos.value); if (!list.length) throw new Error('Type fault numbers, e.g. 3-7, 37');
+          if (!cc.value.trim()) throw new Error('Type the category');
+          const r = await api('POST', '/api/admin/faults/categories', { items: list.map(no => ({ no, category: cc.value.trim() })) });
+          toast(`${r.changed} fault${r.changed > 1 ? 's' : ''} set to ${cc.value.trim()}`); route(); } catch (e) { err.textContent = e.message; }
+      } }, 'Set category for these')), err);
+}
+function faultSuggest(list) {
+  const all = [...new Set(FAULT_CATS.map(c => c[0]))];
+  const picks = list.map(f => { const s = h('select', {}, h('option', { value: '' }, '– leave empty –'), all.map(c => h('option', { value: c }, c))); s.value = suggestCat(f); return { f, s }; });
+  const err = h('div', { class: 'err' });
+  const dlg = dtModal(h('h2', {}, 'Suggested categories'),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, 'Guessed from each fault’s name. Change any that are wrong, then Save. You can rename or add categories later in the list below.'),
+    h('div', { class: 'tablewrap', style: 'max-height:55vh;overflow:auto' }, h('table', { class: 't' },
+      h('thead', {}, h('tr', {}, ['No.', 'Fault', 'Category'].map(x => h('th', {}, x)))),
+      h('tbody', {}, picks.map(({ f, s }) => h('tr', {}, h('td', {}, h('b', {}, f.no)), h('td', {}, f.name, f.remarks ? h('div', { class: 'muted', style: 'font-size:12px' }, f.remarks) : null), h('td', {}, s)))))),
+    err,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn', type: 'button', onclick: async (e) => {
+        const items = picks.filter(p => p.s.value).map(p => ({ no: p.f.no, category: p.s.value }));
+        if (!items.length) { err.textContent = 'Nothing chosen.'; return; }
+        e.target.disabled = true;
+        try { const r = await api('POST', '/api/admin/faults/categories', { items }); toast(`Categories saved for ${r.changed} faults`); dlg.close(); route(); }
+        catch (x) { err.textContent = x.message; e.target.disabled = false; }
+      } }, 'Save categories')));
 }
 
 async function viewSettings() {

@@ -123,6 +123,9 @@ const MIGRATIONS = (pg) => [
   `ALTER TABLE machines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}code TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE machines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}rated_ppm ${pg ? 'DOUBLE PRECISION' : 'REAL'}`,
   `ALTER TABLE slips ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}operator_id INTEGER`,
+  // Per-person access: Super Admin switch + the list of ticked permissions (JSON).
+  `ALTER TABLE users ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}is_super INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE users ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}access TEXT`,
 ];
 // Roles: the first version had admin/staff only.
 const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff'`];

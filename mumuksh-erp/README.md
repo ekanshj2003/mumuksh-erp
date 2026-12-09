@@ -54,6 +54,34 @@ downtime % = downtime minutes ÷ (shifts worked × shift length).
 
 Operators and Supervisors see only the Downtime menu; RM Issue screens and data stay with RM roles.
 
+## Downtime by category
+
+Each fault in **Masters → Lines & people → Fault list** has a category (Cutters, Glue & sealing, Changeover & setup …).
+**Suggest categories** guesses one for every fault without a category from its name; the admin checks the list and saves.
+**Set category for these** sets one category for several fault numbers at once (e.g. `3-7, 37, 38`).
+
+The Downtime report shows **Downtime by category** (minutes, share, number of stops; tap a category to see its faults),
+a **Category** filter that narrows the whole report, and a **By Category** sheet in the Excel download.
+Faults without a category show as "Not categorised"; shutdowns, when included, show as "Whole-shift shutdown".
+
+## Users & access (per person)
+
+**Masters & admin → Users & access** works person by person, like a permission matrix:
+
+- Left: everyone, with search and filters (Has access / No access / Disabled, and by template).
+- Right: the chosen person. A grid of every module and screen with **View / Add / Edit / Delete** ticks,
+  an **all** tick per column for each module, and collapsible module groups.
+- **Super Admin** switch = everything in every module, including screens added later. Only a Super Admin can give or
+  take it, and there must always be at least one active Super Admin.
+- **Apply template…** fills the ticks from a role (Plant Manager, Store Manager, Supervisor, Operator, Viewer); then
+  adjust ticks for that person only. **Grant all / Revoke all**, **Effective view** (only what they can do),
+  **● Unsaved** until you press **Save**. **Bulk apply** gives one template to many people at once.
+- Every change is written to the Activity (audit) log as "granted … / removed …".
+- Changes apply on the person's next click; disabling or a new password logs them out.
+
+When this version first starts, existing users keep exactly what they had: Admins become Super Admin and everyone
+else gets the ticks of their old role. The role tables in this README describe the templates.
+
 ## Module 1: RM Issue
 
 Admin keeps a **BOM master** for every product and size. Staff choose a product and planned quantity; the app

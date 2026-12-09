@@ -17,18 +17,53 @@ const { open, TABLES } = require('./db');
 const PORT = process.env.PORT || 3000;
 const TZ = 'Asia/Kolkata';
 
-// Who may do what.
-// rm = sees the RM Issue module · downtime = enters stops and runs the timer · downtime_edit = edits / deletes stops and
-// marks shifts shut down · downtime_reports = downtime reports and Excel · names = adds employee names.
+// ================= Who may do what =================
+// Every screen of every module, with the actions it supports. Each tick in the admin's access grid is one
+// permission name; the server checks the same names (need('...')). Super Admin has everything.
+const PERMISSIONS = [
+  { module: 'Downtime Log', rows: [
+    { label: 'Stops & live timer', view: 'downtime_view', add: 'downtime', edit: 'downtime_edit', delete: 'downtime_delete' },
+    { label: 'Whole-shift shutdowns', add: 'shutdown', delete: 'shutdown_undo' },
+    { label: 'Reports & Excel', view: 'downtime_reports' },
+    { label: 'Fault requests (ask / approve)', add: 'fault_request', edit: 'fault_approve' },
+    { label: 'Import from Excel', add: 'downtime_import' },
+  ] },
+  { module: 'RM Issue', rows: [
+    { label: 'Production orders (add = plan, delete = cancel)', view: 'rm', add: 'plan', delete: 'cancel' },
+    { label: 'Issue / return slips', add: 'issue' },
+    { label: 'Required quantities on slips', view: 'see_required' },
+    { label: 'Consumption report', view: 'reports' },
+    { label: 'Reconcile orders', edit: 'reconcile' },
+    { label: 'Reopen locked / cancelled orders', edit: 'unlock' },
+    { label: 'Delete orders permanently', delete: 'delete' },
+  ] },
+  { module: 'Masters', rows: [
+    { label: 'Lines, shifts, employees, fault list', edit: 'masters' },
+    { label: 'Add operator names (quick add)', add: 'names' },
+    { label: 'BOM master', edit: 'bom' },
+    { label: 'Materials', edit: 'materials' },
+  ] },
+  { module: 'Admin', rows: [
+    { label: 'Users & access', edit: 'users' },
+    { label: 'Activity log', view: 'activity' },
+    { label: 'Settings & backup', edit: 'settings' },
+  ] },
+];
+const ALL_PERMS = [...new Set(PERMISSIONS.flatMap(m => m.rows.flatMap(r => ['view', 'add', 'edit', 'delete'].map(a => r[a]).filter(Boolean))))];
+// Templates: a starting point the admin applies and then adjusts per person.
+const DT_FULL = ['downtime_view', 'downtime', 'downtime_edit', 'downtime_delete', 'shutdown', 'shutdown_undo', 'downtime_reports', 'fault_request', 'names'];
 const ROLES = {
-  admin: { label: 'Admin', perms: ['bom', 'users', 'plan', 'issue', 'cancel', 'delete', 'reconcile', 'unlock', 'see_required', 'reports',
-    'rm', 'downtime', 'downtime_edit', 'downtime_reports', 'names'] },
-  plant_manager: { label: 'Plant Manager', perms: ['plan', 'cancel', 'see_required', 'reports', 'rm', 'downtime', 'downtime_edit', 'downtime_reports', 'names'] },
-  store_manager: { label: 'Store Manager', perms: ['issue', 'rm'] },
-  supervisor: { label: 'Supervisor', perms: ['downtime', 'downtime_edit', 'downtime_reports', 'names'] },
-  operator: { label: 'Operator', perms: ['downtime', 'downtime_reports'] },
+  admin: { label: 'Super Admin', perms: ALL_PERMS },
+  plant_manager: { label: 'Plant Manager', perms: ['rm', 'plan', 'cancel', 'see_required', 'reports', ...DT_FULL] },
+  store_manager: { label: 'Store Manager', perms: ['rm', 'issue'] },
+  supervisor: { label: 'Supervisor', perms: DT_FULL },
+  operator: { label: 'Operator', perms: ['downtime_view', 'downtime', 'downtime_reports', 'fault_request'] },
+  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports'] },
+  custom: { label: 'Custom access', perms: [] },
 };
-const can = (user, perm) => !!(ROLES[user.role] && ROLES[user.role].perms.includes(perm));
+const parseAccess = (txt) => { try { const a = JSON.parse(txt || '[]'); return Array.isArray(a) ? a.filter(p => ALL_PERMS.includes(p)) : []; } catch { return []; } };
+const can = (user, perm) => !!(user && (user.is_super || (user.perms || []).includes(perm)));
+const permLabel = (p) => { for (const m of PERMISSIONS) for (const r of m.rows) for (const a of ['view', 'add', 'edit', 'delete']) if (r[a] === p) return `${m.module} › ${r.label} › ${a}`; return p; };
 const SESSION_DAYS = 30;
 const MAX_PCS = 10_000_000;
 const MAX_QTY = 1_000_000;
@@ -117,6 +152,11 @@ async function main() {
     await db.run('INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)',
       [username, 'Admin', bcrypt.hashSync(password, 10), 'admin', now()]);
   }
+  // One-time move to per-person access: admins become Super Admin; everyone else keeps exactly what their role gave them.
+  for (const u of await db.all('SELECT id, role FROM users WHERE access IS NULL')) {
+    if (u.role === 'admin') await db.run("UPDATE users SET is_super = 1, access = '[]' WHERE id = ?", [u.id]);
+    else await db.run('UPDATE users SET access = ? WHERE id = ?', [JSON.stringify([...(ROLES[u.role] || ROLES.custom).perms].sort()), u.id]);
+  }
 
   const getSettings = async () => {
     const all = Object.fromEntries((await db.all('SELECT key, value FROM settings')).map(r => [r.key, r.value]));
@@ -184,18 +224,22 @@ async function main() {
     const token = req.cookies.sid;
     if (!token) return res.status(401).json({ error: 'Please log in' });
     const row = await db.get(`
-      SELECT u.id, u.username, u.name, u.role, u.active, s.expires_at
+      SELECT u.id, u.username, u.name, u.role, u.active, u.is_super, u.access, s.expires_at
       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`, [token]);
-    if (!row || Number(row.expires_at) < Date.now() || !row.active || !ROLES[row.role]) {
+    if (!row || Number(row.expires_at) < Date.now() || !row.active) {
       if (row) await db.run('DELETE FROM sessions WHERE token = ?', [token]);
       return res.status(401).json({ error: 'Please log in' });
     }
-    req.user = { id: row.id, username: row.username, name: row.name, role: row.role };
+    const is_super = !!Number(row.is_super);
+    req.user = { id: row.id, username: row.username, name: row.name, role: row.role, is_super, perms: is_super ? ALL_PERMS : parseAccess(row.access) };
     next();
   });
   const need = (perm) => (req, res, next) =>
-    can(req.user, perm) ? next() : res.status(403).json({ error: "Your role can't do this" });
+    can(req.user, perm) ? next() : res.status(403).json({ error: "You don't have access to this. Ask the admin." });
   const adminOnly = need('users');
+  const needAny = (...perms) => (req, res, next) =>
+    (perms.some(p => can(req.user, p))) ? next() : res.status(403).json({ error: "You don't have access to this. Ask the admin." });
+  const superOnly = (req, res, next) => (req.user.is_super ? next() : res.status(403).json({ error: 'Only a Super Admin can do this' }));
 
   // --- Login limits ---
   // 10 wrong passwords for one username from one address → that pair waits 15 minutes.
@@ -234,11 +278,11 @@ async function main() {
     res.json({ ok: true });
   }));
 
-  app.get('/api/me', auth, (req, res) => res.json({ ...req.user, perms: ROLES[req.user.role].perms,
-    role_label: ROLES[req.user.role].label }));
+  app.get('/api/me', auth, (req, res) => res.json({ ...req.user,
+    role_label: req.user.is_super ? 'Super Admin' : (ROLES[req.user.role] || ROLES.custom).label }));
 
   // Only the admin changes passwords (their own here; everyone else's under Users).
-  app.post('/api/me/password', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/me/password', auth, superOnly, wrap(async (req, res) => {
     const u = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     if (!bcrypt.compareSync(String(req.body.current || ''), u.password_hash)) {
       return res.status(400).json({ error: 'Current password is wrong' });
@@ -254,7 +298,7 @@ async function main() {
   app.get('/api/settings', auth, wrap(async (req, res) => res.json(await publicSettings(req.user))));
 
   // ================= ADMIN: settings, users, materials, BOM =================
-  app.put('/api/admin/settings', auth, adminOnly, wrap(async (req, res) => {
+  app.put('/api/admin/settings', auth, need('settings'), wrap(async (req, res) => {
     const changes = [];
     for (const k of Object.keys(DEFAULT_SETTINGS)) {
       if (k in req.body) {
@@ -269,19 +313,31 @@ async function main() {
     res.json(await getSettings());
   }));
 
+  // ---------- Users & access ----------
+  // Each person has their own ticks (access) or the Super Admin switch. Templates fill the ticks; the admin adjusts them.
+  const cleanPerms = (list) => [...new Set((Array.isArray(list) ? list : []).map(String).filter(p => ALL_PERMS.includes(p)))].sort();
+  const templateOf = (perms) => { const k = cleanPerms(perms).join(','); return Object.keys(ROLES).find(r => r !== 'admin' && r !== 'custom' && cleanPerms(ROLES[r].perms).join(',') === k) || 'custom'; };
+  const userRow = (u) => ({ id: u.id, username: u.username, name: u.name, active: !!u.active, created_at: u.created_at, is_super: !!Number(u.is_super),
+    perms: Number(u.is_super) ? ALL_PERMS : parseAccess(u.access), template: Number(u.is_super) ? 'admin' : u.role,
+    template_label: Number(u.is_super) ? 'Super Admin' : (ROLES[u.role] || ROLES.custom).label, last_seen: u.last_seen || null });
+  app.get('/api/admin/permissions', auth, adminOnly, (req, res) => res.json({ modules: PERMISSIONS,
+    templates: Object.entries(ROLES).filter(([k]) => k !== 'custom').map(([k, r]) => ({ key: k, label: r.label, perms: k === 'admin' ? ALL_PERMS : cleanPerms(r.perms) })) }));
   app.get('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
-    res.json(await db.all('SELECT id, username, name, role, active, created_at FROM users ORDER BY active DESC, role, username'));
+    const rows = await db.all(`SELECT u.*, NULL AS last_seen FROM users u ORDER BY u.active DESC, u.name, u.username`);
+    res.json(rows.map(userRow));
   }));
   app.post('/api/admin/users', auth, adminOnly, wrap(async (req, res) => {
     const username = str(req.body.username, 60).toLowerCase();
     const password = String(req.body.password || '');
-    if (!ROLES[req.body.role]) throw bad('Choose a role');
+    const tpl = ROLES[req.body.template] ? req.body.template : 'custom';
     if (!/^[a-z0-9._-]{3,60}$/.test(username)) throw bad('Username: at least 3 letters or numbers, no spaces');
     if (password.length < 6) throw bad('Password needs at least 6 characters');
     if (await db.get('SELECT 1 AS x FROM users WHERE username = ?', [username])) throw bad('That username already exists');
-    const r = await db.run('INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id',
-      [username, str(req.body.name, 80), bcrypt.hashSync(password, 10), req.body.role, now()]);
-    await log(db, req.user, 'user_added', `${username} as ${ROLES[req.body.role].label}`);
+    if (tpl === 'admin' && !req.user.is_super) throw bad('Only a Super Admin can make another Super Admin');
+    const perms = tpl === 'admin' ? [] : cleanPerms(ROLES[tpl].perms);
+    const r = await db.run('INSERT INTO users (username, name, password_hash, role, is_super, access, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
+      [username, str(req.body.name, 80), bcrypt.hashSync(password, 10), tpl === 'admin' ? 'admin' : templateOf(perms), tpl === 'admin' ? 1 : 0, JSON.stringify(perms), now()]);
+    await log(db, req.user, 'user_added', `${username} with ${ROLES[tpl].label}`);
     res.json({ id: r.id });
   }));
   app.put('/api/admin/users/:id', auth, adminOnly, wrap(async (req, res) => {
@@ -289,38 +345,50 @@ async function main() {
     const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
     if (!u) return res.status(404).json({ error: 'Not found' });
     const b = req.body;
-    const role = 'role' in b ? b.role : u.role;
+    const wasSuper = !!Number(u.is_super);
+    const isSuper = 'is_super' in b ? !!b.is_super : wasSuper;
     const active = 'active' in b ? (b.active ? 1 : 0) : u.active;
-    if (!ROLES[role]) throw bad('Unknown role');
-    if (id === req.user.id && (active === 0 || role !== 'admin')) throw bad("You can't disable your own account or remove your own admin role");
-    // There must always be at least one active admin.
-    if (u.role === 'admin' && u.active && (role !== 'admin' || !active)) {
-      const others = Number((await db.get("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id != ?", [id])).n);
-      if (!others) throw bad('This is the last active admin. Make someone else admin first.');
+    if ((isSuper !== wasSuper || (wasSuper && 'perms' in b)) && !req.user.is_super) throw bad('Only a Super Admin can change Super Admin access');
+    if (id === req.user.id && (active === 0 || (wasSuper && !isSuper))) throw bad("You can't disable your own account or remove your own Super Admin");
+    if (id === req.user.id && !isSuper && 'perms' in b && !cleanPerms(b.perms).includes('users')) throw bad("You can't remove your own Users & access permission");
+    // There must always be at least one active Super Admin.
+    if (wasSuper && u.active && (!isSuper || !active)) {
+      const others = Number((await db.get('SELECT COUNT(*) AS n FROM users WHERE is_super = 1 AND active = 1 AND id != ?', [id])).n);
+      if (!others) throw bad('This is the last active Super Admin. Make someone else Super Admin first.');
     }
     if (b.password !== undefined && b.password !== '' && String(b.password).length < 6) throw bad('Password needs at least 6 characters');
-    const changes = [];
+    const oldPerms = wasSuper ? ALL_PERMS : parseAccess(u.access);
+    const perms = isSuper ? [] : ('perms' in b ? cleanPerms(b.perms) : (wasSuper ? cleanPerms(ROLES.custom.perms) : oldPerms));
+    const role = isSuper ? 'admin' : templateOf(perms);
     const name = 'name' in b ? str(b.name, 80) : u.name;
+    const changes = [];
     if (name !== u.name) changes.push(`name → ${name}`);
-    if (role !== u.role) changes.push(`role ${ROLES[u.role] ? ROLES[u.role].label : u.role} → ${ROLES[role].label}`);
+    if (isSuper !== wasSuper) changes.push(isSuper ? 'made Super Admin' : 'Super Admin removed');
+    if (!isSuper) {
+      const added = perms.filter(p => !oldPerms.includes(p)), removed = oldPerms.filter(p => !perms.includes(p));
+      if (!wasSuper && added.length) changes.push('granted: ' + added.map(permLabel).join('; '));
+      if (!wasSuper && removed.length) changes.push('removed: ' + removed.map(permLabel).join('; '));
+      if (wasSuper) changes.push('access now: ' + (perms.length ? perms.map(permLabel).join('; ') : 'none'));
+    }
     if (active !== u.active) changes.push(active ? 'enabled' : 'disabled');
     if (b.password) changes.push('password reset');
+    const accessChanged = isSuper !== wasSuper || JSON.stringify(perms) !== JSON.stringify(wasSuper ? [] : oldPerms);
     await db.tx(async (t) => {
-      await t.run('UPDATE users SET name = ?, role = ?, active = ? WHERE id = ?', [name, role, active, id]);
+      await t.run('UPDATE users SET name = ?, role = ?, active = ?, is_super = ?, access = ? WHERE id = ?', [name, role, active, isSuper ? 1 : 0, JSON.stringify(perms), id]);
       if (b.password) await t.run('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(String(b.password), 10), id]);
-      // A role change, disabling or a new password logs the person out everywhere.
-      if (role !== u.role || !active || b.password) await t.run('DELETE FROM sessions WHERE user_id = ?', [id]);
-      if (changes.length) await log(t, req.user, 'user_changed', `${u.username}: ${changes.join(', ')}`);
+      // Disabling or a new password logs the person out everywhere. Access changes apply on their next click.
+      if (!active || b.password) await t.run('DELETE FROM sessions WHERE user_id = ?', [id]);
+      if (changes.length) await log(t, req.user, accessChanged ? 'access_changed' : 'user_changed', `${u.username}: ${changes.join(' · ')}`);
     });
     res.json({ ok: true });
   }));
 
-  app.get('/api/admin/materials', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/materials', auth, needAny('materials', 'bom'), wrap(async (req, res) => {
     res.json(await db.all(`SELECT m.*, (SELECT COUNT(*) FROM bom_lines b WHERE b.material_id = m.id) AS used
                            FROM materials m ORDER BY m.active DESC, m.name`));
   }));
   const unitOk = (u) => { const v = str(u, 10) || 'kg'; if (!UNITS.includes(v)) throw bad('Unit must be kg, pcs, mtr or roll'); return v; };
-  app.post('/api/admin/materials', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/materials', auth, need('materials'), wrap(async (req, res) => {
     const name = str(req.body.name, 120);
     if (!name) throw bad('Material name is required');
     if (await db.get('SELECT 1 AS x FROM materials WHERE lower(name) = lower(?)', [name])) throw bad('That material already exists');
@@ -328,7 +396,7 @@ async function main() {
     await log(db, req.user, 'material_added', name);
     res.json({ id: r.id });
   }));
-  app.post('/api/admin/materials/bulk', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/materials/bulk', auth, need('materials'), wrap(async (req, res) => {
     const out = {};
     for (const it of Array.isArray(req.body.items) ? req.body.items.slice(0, 100) : []) {
       const name = str(it.name, 120);
@@ -340,7 +408,7 @@ async function main() {
     }
     res.json({ ids: out });
   }));
-  app.put('/api/admin/materials/:id', auth, adminOnly, wrap(async (req, res) => {
+  app.put('/api/admin/materials/:id', auth, need('materials'), wrap(async (req, res) => {
     const id = Number(req.params.id);
     const m = await db.get('SELECT * FROM materials WHERE id = ?', [id]);
     if (!m) return res.status(404).json({ error: 'Not found' });
@@ -469,7 +537,7 @@ async function main() {
   }));
 
   // Backup = every table as one JSON file (works the same for both databases).
-  app.get('/api/admin/backup', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/backup', auth, need('settings'), wrap(async (req, res) => {
     const out = { app: 'mumuksh-erp', exported_at: new Date().toISOString(), tables: {} };
     for (const t of TABLES) out.tables[t] = await db.all(`SELECT * FROM ${t} ORDER BY 1`);
     await log(db, req.user, 'backup_downloaded');
@@ -477,7 +545,7 @@ async function main() {
     res.json(out);
   }));
 
-  app.get('/api/admin/activity', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/activity', auth, need('activity'), wrap(async (req, res) => {
     const q = `%${str(req.query.q, 60).toLowerCase()}%`;
     res.json(await db.all(`SELECT * FROM audit_log WHERE lower(username) LIKE ? OR lower(slip_no) LIKE ? OR lower(action) LIKE ?
                            OR lower(details) LIKE ? ORDER BY id DESC LIMIT 500`, [q, q, q, q]));
@@ -497,11 +565,11 @@ async function main() {
         ORDER BY k.brand, k.code`),
     });
   }));
-  app.get('/api/admin/machines', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/machines', auth, need('masters'), wrap(async (req, res) => {
     res.json(await db.all(`SELECT m.*, (SELECT COUNT(*) FROM slips s WHERE s.machine_id = m.id) AS used
                            FROM machines m ORDER BY m.active DESC, m.name`));
   }));
-  app.post('/api/admin/machines', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/machines', auth, need('masters'), wrap(async (req, res) => {
     const name = str(req.body.name, 60);
     if (!name) throw bad('Machine name is required');
     if (await db.get('SELECT 1 AS x FROM machines WHERE lower(name) = lower(?)', [name])) throw bad('That machine already exists');
@@ -509,7 +577,7 @@ async function main() {
     await log(db, req.user, 'machine_added', name);
     res.json({ id: r.id });
   }));
-  app.put('/api/admin/machines/:id', auth, adminOnly, wrap(async (req, res) => {
+  app.put('/api/admin/machines/:id', auth, need('masters'), wrap(async (req, res) => {
     const m = await db.get('SELECT * FROM machines WHERE id = ?', [Number(req.params.id)]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     const name = 'name' in req.body ? str(req.body.name, 60) : m.name;
@@ -528,10 +596,10 @@ async function main() {
   // ---------- Shifts ----------
   const hhmm = (v) => { const s = str(v, 5); if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) throw bad('Start time must be HH:MM, 24-hour (e.g. 07:30)'); return s; };
   const shiftLen = (v) => { const n = qty(v, 'Shift length', 1440, true); if (!n || n < 60) throw bad('Shift length must be 60 to 1440 minutes'); return n; };
-  app.get('/api/admin/shifts', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/shifts', auth, need('masters'), wrap(async (req, res) => {
     res.json(await db.all('SELECT * FROM shifts ORDER BY active DESC, sort, id'));
   }));
-  app.post('/api/admin/shifts', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/shifts', auth, need('masters'), wrap(async (req, res) => {
     const name = str(req.body.name, 20);
     if (!name) throw bad('Shift name is required');
     if (await db.get('SELECT 1 AS x FROM shifts WHERE lower(name) = lower(?)', [name])) throw bad('That shift already exists');
@@ -541,7 +609,7 @@ async function main() {
     await log(db, req.user, 'shift_added', `${name} ${start}, ${len} min`);
     res.json({ id: r.id });
   }));
-  app.put('/api/admin/shifts/:id', auth, adminOnly, wrap(async (req, res) => {
+  app.put('/api/admin/shifts/:id', auth, need('masters'), wrap(async (req, res) => {
     const s = await db.get('SELECT * FROM shifts WHERE id = ?', [Number(req.params.id)]);
     if (!s) return res.status(404).json({ error: 'Not found' });
     // The name is stored on old orders, so it can't be renamed — add a new shift and hide the old one instead.
@@ -572,12 +640,12 @@ async function main() {
     const active = 'active' in b ? (b.active ? 1 : 0) : (e.active ?? 1);
     return { name, plant_role, code, machine_id, mobile, active };
   }
-  app.get('/api/admin/employees', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/employees', auth, need('masters'), wrap(async (req, res) => {
     res.json(await db.all(`SELECT e.*, m.name AS machine_name,
       (SELECT COUNT(*) FROM slips s WHERE s.operator_id = e.id) AS used
       FROM employees e LEFT JOIN machines m ON m.id = e.machine_id ORDER BY e.active DESC, e.name`));
   }));
-  app.post('/api/admin/employees', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/employees', auth, need('masters'), wrap(async (req, res) => {
     const f = await employeeFields(req.body);
     const r = await db.run('INSERT INTO employees (code, name, plant_role, machine_id, mobile, active, created_at) VALUES (?,?,?,?,?,?,?) RETURNING id',
       [f.code, f.name, f.plant_role, f.machine_id, f.mobile, 1, now()]);
@@ -585,7 +653,7 @@ async function main() {
     res.json({ id: r.id });
   }));
   // Paste from Excel: one person per line — "Name" or "Name <tab> Role".
-  app.post('/api/admin/employees/bulk', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/employees/bulk', auth, need('masters'), wrap(async (req, res) => {
     const lines = String(req.body.text || '').split(/\r?\n/).map(l => l.split('\t').map(c => c.trim())).filter(c => c[0]);
     if (lines.length > 500) throw bad('Up to 500 names at a time');
     let added = 0; const skipped = [];
@@ -599,7 +667,7 @@ async function main() {
     if (added) await log(db, req.user, 'employees_added', `${added} from a pasted list`);
     res.json({ added, skipped });
   }));
-  app.put('/api/admin/employees/:id', auth, adminOnly, wrap(async (req, res) => {
+  app.put('/api/admin/employees/:id', auth, need('masters'), wrap(async (req, res) => {
     const e = await db.get('SELECT * FROM employees WHERE id = ?', [Number(req.params.id)]);
     if (!e) return res.status(404).json({ error: 'Not found' });
     const f = await employeeFields(req.body, e);
@@ -612,11 +680,11 @@ async function main() {
 
   // ---------- Fault list (used by the Downtime module) ----------
   // Fault numbers never change; a fault is switched off instead of deleted, so old entries keep their meaning.
-  app.get('/api/admin/faults', auth, adminOnly, wrap(async (req, res) => {
+  app.get('/api/admin/faults', auth, need('masters'), wrap(async (req, res) => {
     res.json(await db.all('SELECT * FROM faults ORDER BY no'));
   }));
   const nextFaultNo = async () => (Number((await db.get('SELECT MAX(no) AS m FROM faults')).m) || 0) + 1;
-  app.post('/api/admin/faults', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/faults', auth, need('masters'), wrap(async (req, res) => {
     const name = str(req.body.name, 80);
     if (!name) throw bad('Fault name is required');
     if (await db.get('SELECT 1 AS x FROM faults WHERE lower(name) = lower(?)', [name])) throw bad('That fault is already in the list');
@@ -626,7 +694,7 @@ async function main() {
     res.json({ no });
   }));
   // Paste from Excel: "No <tab> Name <tab> Remarks" or "Name <tab> Remarks". A number already used is skipped.
-  app.post('/api/admin/faults/bulk', auth, adminOnly, wrap(async (req, res) => {
+  app.post('/api/admin/faults/bulk', auth, need('masters'), wrap(async (req, res) => {
     const lines = String(req.body.text || '').split(/\r?\n/).map(l => l.split('\t').map(c => c.trim())).filter(c => c.some(Boolean));
     if (lines.length > 500) throw bad('Up to 500 faults at a time');
     let added = 0; const skipped = [];
@@ -642,7 +710,20 @@ async function main() {
     if (added) await log(db, req.user, 'faults_added', `${added} from a pasted list`);
     res.json({ added, skipped });
   }));
-  app.put('/api/admin/faults/:no', auth, adminOnly, wrap(async (req, res) => {
+  // Set the category of many faults at once (used by "Suggest categories" and "Set category for several").
+  app.post('/api/admin/faults/categories', auth, need('masters'), wrap(async (req, res) => {
+    const items = (Array.isArray(req.body.items) ? req.body.items : []).slice(0, 1000)
+      .map(x => ({ no: Number(x && x.no), category: str(x && x.category, 40) })).filter(x => Number.isInteger(x.no) && x.no > 0);
+    if (!items.length) throw bad('Nothing to change');
+    let n = 0;
+    await db.tx(async (t) => {
+      for (const x of items) n += (await t.run('UPDATE faults SET category = ? WHERE no = ?', [x.category, x.no])).changes;
+      const byCat = {}; items.forEach(x => { (byCat[x.category || '(none)'] = byCat[x.category || '(none)'] || []).push(x.no); });
+      await log(t, req.user, 'fault_categories', Object.entries(byCat).map(([c, nos]) => `${c}: ${nos.join(', ')}`).join(' · '));
+    });
+    res.json({ changed: n });
+  }));
+  app.put('/api/admin/faults/:no', auth, need('masters'), wrap(async (req, res) => {
     const f = await db.get('SELECT * FROM faults WHERE no = ?', [Number(req.params.no)]);
     if (!f) return res.status(404).json({ error: 'Not found' });
     const name = 'name' in req.body ? str(req.body.name, 80) : f.name;

@@ -48,7 +48,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     return '';
   }
 
-  const SELECT = `SELECT d.*, m.name AS machine, m.code AS machine_code, f.name AS fault_name
+  const SELECT = `SELECT d.*, m.name AS machine, m.code AS machine_code, f.name AS fault_name, f.category AS fault_category
     FROM downtime_stops d JOIN machines m ON m.id = d.machine_id LEFT JOIN faults f ON f.no = d.fault_no`;
 
   async function fetchStops({ from, to, machine_id, shift }) {
@@ -106,7 +106,9 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
   }
 
   // ---------- Read ----------
-  app.get('/api/downtime/stops', auth, need('downtime'), wrap(async (req, res) => {
+  const needAny = (...perms) => (req, res, next) =>
+    (req.user.is_super || perms.some(p => (req.user.perms || []).includes(p))) ? next() : res.status(403).json({ error: "You don't have access to this. Ask the admin." });
+  app.get('/api/downtime/stops', auth, need('downtime_view'), wrap(async (req, res) => {
     const f = filters(req.query);
     const shifts = await shiftMap();
     let rows = withChecks(await fetchStops(f), shifts);
@@ -121,7 +123,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     res.json({ stops: rows.slice(0, 2000), total: rows.length, shutdowns });
   }));
 
-  app.get('/api/downtime/running', auth, need('downtime'), wrap(async (req, res) => {
+  app.get('/api/downtime/running', auth, needAny('downtime_view', 'downtime'), wrap(async (req, res) => {
     res.json(await db.all(`${SELECT} WHERE d.status = 'running' AND d.deleted_at IS NULL ORDER BY d.started_at`));
   }));
 
@@ -190,6 +192,30 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     res.json({ ok: true, minutes });
   }));
 
+  // ---------- Fix 12-hour times in bulk (supervisors) ----------
+  // A stop whose start is outside its shift but fits the shift 12 hours later (Night 08:40 → 20:40) is moved by
+  // exactly 12 hours, start and end together, so its minutes stay the same. First call: preview; apply: true saves.
+  app.post('/api/downtime/fix-12h', auth, need('downtime_edit'), wrap(async (req, res) => {
+    const f = filters(req.body || {});
+    const shifts = await shiftMap();
+    const plus12 = (t) => { const m = (hm2m(t) + 720) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+    const outside = (t, sh) => { const o = offsetIn(t, sh); return o > sh.length_min && o < 1410; };
+    const changes = [];
+    for (const r of await fetchStops(f)) {
+      const sh = shifts[r.shift];
+      if (!sh || r.status !== 'done' || !r.end_time || !outside(r.start_time, sh) || outside(plus12(r.start_time), sh)) continue;
+      changes.push({ id: r.id, stop_date: r.stop_date, shift: r.shift, machine: r.machine, fault: r.fault_no ? `${r.fault_no} · ${r.fault_name || ''}` : '',
+        from: `${r.start_time}–${r.end_time}`, to: `${plus12(r.start_time)}–${plus12(r.end_time)}`, start: plus12(r.start_time), end: plus12(r.end_time), minutes: r.minutes });
+    }
+    changes.sort((a, b) => a.stop_date.localeCompare(b.stop_date) || a.id - b.id);
+    if (!req.body.apply) return res.json({ changes });
+    await db.tx(async (t) => {
+      for (const c of changes) await t.run('UPDATE downtime_stops SET start_time = ?, end_time = ?, edited_by = ?, edited_at = ? WHERE id = ?', [c.start, c.end, req.user.id, now(), c.id]);
+      if (changes.length) await log(t, req.user, 'downtime_12h_fixed', `${changes.length} stop(s): ` + changes.slice(0, 40).map(c => `#${c.id} ${c.from} → ${c.to}`).join(', ') + (changes.length > 40 ? ' …' : ''));
+    });
+    res.json({ fixed: changes.length });
+  }));
+
   // ---------- Edit / delete (supervisors) ----------
   app.put('/api/downtime/stops/:id', auth, need('downtime_edit'), wrap(async (req, res) => {
     const r = await db.get('SELECT * FROM downtime_stops WHERE id = ? AND deleted_at IS NULL', [Number(req.params.id)]);
@@ -215,7 +241,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     if (changes.length) await log(db, req.user, 'downtime_changed', `#${r.id}: ${changes.join(', ')}`);
     res.json({ ok: true });
   }));
-  app.delete('/api/downtime/stops/:id', auth, need('downtime_edit'), wrap(async (req, res) => {
+  app.delete('/api/downtime/stops/:id', auth, need('downtime_delete'), wrap(async (req, res) => {
     const r = await db.get('SELECT * FROM downtime_stops WHERE id = ? AND deleted_at IS NULL', [Number(req.params.id)]);
     if (!r) return res.status(404).json({ error: 'Not found' });
     await db.run('UPDATE downtime_stops SET deleted_at = ?, deleted_by = ? WHERE id = ?', [now(), req.user.id, r.id]);
@@ -235,10 +261,10 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
   }));
 
   // ---------- Fault requests: anyone entering downtime asks, the admin approves ----------
-  const isAdminUser = (u) => u.role === 'admin';
+  const isAdminUser = (u) => !!(u.is_super || (u.perms || []).includes('fault_approve'));
   const REQ_SELECT = `SELECT r.*, u.name AS requested_by_name, d.name AS decided_by_name
     FROM fault_requests r LEFT JOIN users u ON u.id = r.requested_by LEFT JOIN users d ON d.id = r.decided_by`;
-  app.get('/api/downtime/fault-requests', auth, need('downtime'), wrap(async (req, res) => {
+  app.get('/api/downtime/fault-requests', auth, needAny('fault_request', 'fault_approve'), wrap(async (req, res) => {
     // The admin sees everyone's requests; others see their own.
     const rows = isAdminUser(req.user)
       ? await db.all(`${REQ_SELECT} ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.id DESC LIMIT 200`)
@@ -246,7 +272,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     const pending = Number((await db.get("SELECT COUNT(*) AS n FROM fault_requests WHERE status = 'pending'")).n);
     res.json({ requests: rows, pending });
   }));
-  app.post('/api/downtime/fault-requests', auth, need('downtime'), wrap(async (req, res) => {
+  app.post('/api/downtime/fault-requests', auth, need('fault_request'), wrap(async (req, res) => {
     const name = str(req.body.name, 80).replace(/\s+/g, ' ');
     if (name.length < 3) throw bad('Type the fault name (at least 3 letters)');
     const f = await db.get('SELECT * FROM faults WHERE lower(name) = lower(?)', [name]);
@@ -257,7 +283,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     await log(db, req.user, 'fault_requested', name);
     res.json({ id: r.id });
   }));
-  app.post('/api/admin/fault-requests/:id/approve', auth, need('users'), wrap(async (req, res) => {
+  app.post('/api/admin/fault-requests/:id/approve', auth, need('fault_approve'), wrap(async (req, res) => {
     const r = await db.get("SELECT * FROM fault_requests WHERE id = ? AND status = 'pending'", [Number(req.params.id)]);
     if (!r) throw bad('This request was already decided. Reload the page.', 409);
     const name = 'name' in req.body ? str(req.body.name, 80).replace(/\s+/g, ' ') : r.name; // the admin may correct the spelling
@@ -273,7 +299,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     });
     res.json({ no });
   }));
-  app.post('/api/admin/fault-requests/:id/reject', auth, need('users'), wrap(async (req, res) => {
+  app.post('/api/admin/fault-requests/:id/reject', auth, need('fault_approve'), wrap(async (req, res) => {
     const r = await db.get("SELECT * FROM fault_requests WHERE id = ? AND status = 'pending'", [Number(req.params.id)]);
     if (!r) throw bad('This request was already decided. Reload the page.', 409);
     const note = str(req.body.note, 200);
@@ -283,7 +309,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
   }));
 
   // ---------- Whole-shift shutdowns (supervisors) ----------
-  app.post('/api/downtime/shutdowns', auth, need('downtime_edit'), wrap(async (req, res) => {
+  app.post('/api/downtime/shutdowns', auth, need('shutdown'), wrap(async (req, res) => {
     const b = req.body;
     if (!isDate(b.stop_date || '')) throw bad('Choose the date');
     const sh = await validShift(b.shift), m = await validMachine(b.machine_id);
@@ -299,7 +325,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     await log(db, req.user, 'shift_shutdown', `${m.name} ${b.stop_date} ${sh.name}: ${reason}`);
     res.json({ ok: true });
   }));
-  app.delete('/api/downtime/shutdowns/:id', auth, need('downtime_edit'), wrap(async (req, res) => {
+  app.delete('/api/downtime/shutdowns/:id', auth, need('shutdown_undo'), wrap(async (req, res) => {
     const z = await db.get('SELECT z.*, m.name AS machine FROM shift_shutdowns z JOIN machines m ON m.id = z.machine_id WHERE z.id = ?', [Number(req.params.id)]);
     if (!z) return res.status(404).json({ error: 'Not found' });
     await db.run('DELETE FROM shift_shutdowns WHERE id = ?', [z.id]);
@@ -321,18 +347,31 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     const offKeys = new Set(allOffs.map(keyOf));
     const stops = (await fetchStops({ from: f.from, to: f.to })).filter(r => r.status === 'done' && r.minutes > 0 && !offKeys.has(keyOf(r)));
     const sd = inc ? allOffs.map(z => ({ ...z, minutes: len(z.shift), sd: true })) : [];
-    const rows = stops.concat(sd);
+    // Categories come from the fault list. Shutdowns form their own group; faults without one are "Not categorised".
+    const SD_CAT = 'Whole-shift shutdown', NO_CAT = 'Not categorised';
+    const catOf = (r) => r.sd ? SD_CAT : ((r.fault_category || '').trim() || NO_CAT);
+    const cat = str(req.query.category, 60);
+    const rows = stops.concat(sd).filter(r => !cat || catOf(r) === cat);
     const sel = rows.filter(r => (!f.machine_id || r.machine_id === f.machine_id) && (!f.shift || r.shift === f.shift));
 
     const byF = new Map();
     for (const r of sel) {
       const k = r.sd ? 'sd:' + r.reason : 'f:' + r.fault_no;
-      if (!byF.has(k)) byF.set(k, { no: r.sd ? null : r.fault_no, name: r.sd ? `Shutdown – ${r.reason || 'shift shut down'}` : (r.fault_name || `Fault ${r.fault_no}`), shutdown: !!r.sd, times: 0, minutes: 0 });
+      if (!byF.has(k)) byF.set(k, { no: r.sd ? null : r.fault_no, category: catOf(r), name: r.sd ? `Shutdown – ${r.reason || 'shift shut down'}` : (r.fault_name || `Fault ${r.fault_no}`), shutdown: !!r.sd, times: 0, minutes: 0 });
       const x = byF.get(k); x.times++; x.minutes += r.minutes;
     }
     const total = sel.reduce((a, r) => a + r.minutes, 0);
     const pareto = [...byF.values()].sort((a, b) => b.minutes - a.minutes || b.times - a.times || (a.no || 0) - (b.no || 0));
     let cum = 0; for (const p of pareto) { p.pct = total ? p.minutes / total : 0; cum += p.minutes; p.cum = total ? cum / total : 0; }
+    const byC = new Map();
+    for (const p of pareto) {
+      if (!byC.has(p.category)) byC.set(p.category, { name: p.category, shutdown: p.shutdown, none: p.category === NO_CAT, minutes: 0, times: 0, faults: [] });
+      const c = byC.get(p.category); c.minutes += p.minutes; c.times += p.times; c.faults.push(p);
+    }
+    const byCategory = [...byC.values()].sort((a, b) => b.minutes - a.minutes || b.times - a.times);
+    for (const c of byCategory) c.pct = total ? c.minutes / total : 0;
+    // Every category in use (for the filter), even if this date range has none of it.
+    const categories = [...new Set((await db.all("SELECT DISTINCT category FROM faults WHERE category <> ''")).map(r => r.category.trim()).filter(Boolean))].sort();
     const byCount = pareto.filter(p => !p.shutdown).slice().sort((a, b) => b.times - a.times || b.minutes - a.minutes || a.no - b.no);
 
     const shiftKeys = (list) => new Map(list.map(r => [keyOf(r), r.shift]));
@@ -368,13 +407,13 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
 
     const offs = allOffs.filter(z => (!f.machine_id || z.machine_id === f.machine_id) && (!f.shift || z.shift === f.shift))
       .map(z => ({ ...z, minutes: len(z.shift) }));
-    res.json({ totals, pareto, byCount, lineShift, daily: days, shutdowns: offs });
+    res.json({ totals, pareto, byCount, byCategory, categories, lineShift, daily: days, shutdowns: offs });
   }));
 
   // ---------- Import from the Downtime Excel (admin) ----------
   // The page reads the Excel and sends rows in chunks. Lines are matched by name or code, operators by name
   // (combined names like "Kamal/Tuhin" are kept as typed), faults by number.
-  app.post('/api/admin/downtime/import', auth, need('users'), wrap(async (req, res) => {
+  app.post('/api/admin/downtime/import', auth, need('downtime_import'), wrap(async (req, res) => {
     const stops = Array.isArray(req.body.stops) ? req.body.stops : [];
     const offs = Array.isArray(req.body.shutdowns) ? req.body.shutdowns : [];
     if (stops.length > MAX_ROWS || offs.length > MAX_ROWS) throw bad('Send at most 600 rows at a time');
