@@ -54,6 +54,20 @@ downtime % = downtime minutes ÷ (shifts worked × shift length).
 
 Operators and Supervisors see only the Downtime menu; RM Issue screens and data stay with RM roles.
 
+## Employees and departments
+
+**Masters → Lines & people → Departments**: Production, Packaging, Quality … (also created automatically from a paste).
+
+**Employees** have Code, Name, Designation (free text with suggestions), Department, Usual line(s) (several lines, or
+All lines), a Work area for places that aren't a machine (Packaging, Lab, Bubble Machine), and Mobile.
+**Paste from Excel** takes the table with its header row (Code, Name, Designation, Department, Usual line(s)); "Line 1, 2, 3"
+and "All lines" are understood. A preview shows who is new and who updates someone already listed: same code, same
+name, or a short name from the downtime entries ("Kamal" → "Kamal Mujalde"), so old entries stay linked.
+**Codes are automatic**: a new person gets the next number of their department's prefix (Production and Packaging PR,
+Quality QC, Maintenance M, Engineering Store ES; set under Departments). No upper limit (PR-999 → PR-1000). A code is never
+given again, even after the person leaves. **Mark left** asks for the date they left; the list has a Working / Left / All filter.
+Operator dropdowns list people usual on the chosen line first, then other production staff, then everyone else.
+
 ## Downtime by category
 
 Each fault in **Masters → Lines & people → Fault list** has a category (Cutters, Glue & sealing, Changeover & setup …).

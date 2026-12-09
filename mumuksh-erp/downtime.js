@@ -5,7 +5,7 @@
 const TZ = 'Asia/Kolkata';
 const MAX_ROWS = 600; // stops per save / import chunk
 
-function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
+function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode }) {
   const hm = (v) => { const s = str(v, 5); return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : null; };
   const hm2m = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
   const minsBetween = (a, b) => ((hm2m(b) - hm2m(a)) % 1440 + 1440) % 1440; // crosses midnight
@@ -255,7 +255,10 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now }) {
     if (!name) throw bad('Name is required');
     const e = await db.get('SELECT * FROM employees WHERE lower(name) = lower(?)', [name]);
     if (e) { if (!e.active) throw bad(`${e.name} is marked as left. The admin can bring them back under Lines & people.`); return res.json({ id: e.id }); }
-    const r = await db.run("INSERT INTO employees (name, plant_role, created_at) VALUES (?, 'Operator', ?) RETURNING id", [name, now()]);
+    // Quick-added operators go to Production (if that department exists) and get the next Production code.
+    const d = await db.get("SELECT id FROM departments WHERE lower(name) = 'production'");
+    const code = await employeeCode(d ? d.id : null);
+    const r = await db.run("INSERT INTO employees (code, name, plant_role, department_id, created_at) VALUES (?, ?, 'Operator', ?, ?) RETURNING id", [code, name, d ? d.id : null, now()]);
     await log(db, req.user, 'employee_added', `${name} (Operator)`);
     res.json({ id: r.id });
   }));

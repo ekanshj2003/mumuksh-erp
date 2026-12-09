@@ -70,6 +70,8 @@ const SCHEMA = (pg) => {
       id ${id}, code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, plant_role TEXT NOT NULL DEFAULT 'Operator',
       machine_id INTEGER REFERENCES machines(id) ON DELETE SET NULL, mobile TEXT NOT NULL DEFAULT '',
       active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS departments (
+      id ${id}, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS faults (
       no INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', remarks TEXT NOT NULL DEFAULT '',
       active INTEGER NOT NULL DEFAULT 1)`,
@@ -125,16 +127,23 @@ const MIGRATIONS = (pg) => [
   `ALTER TABLE slips ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}operator_id INTEGER`,
   // Per-person access: Super Admin switch + the list of ticked permissions (JSON).
   `ALTER TABLE users ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}is_super INTEGER NOT NULL DEFAULT 0`,
+  // Employees: department, several usual lines (or all lines), and a work area for places that aren't a machine.
+  `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}department_id INTEGER`,
+  `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}line_ids TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}all_lines INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}work_area TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}left_on TEXT`,
+  `ALTER TABLE departments ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}code_prefix TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}access TEXT`,
 ];
 // Roles: the first version had admin/staff only.
 const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff'`];
 
-const TABLES = ['settings', 'users', 'materials', 'products', 'bom_lines', 'machines', 'shifts', 'employees', 'faults', 'skus',
+const TABLES = ['settings', 'users', 'materials', 'products', 'bom_lines', 'machines', 'shifts', 'departments', 'employees', 'faults', 'skus',
   'slips', 'slip_lines', 'movements', 'movement_lines', 'movement_edits', 'downtime_stops', 'shift_shutdowns', 'fault_requests', 'audit_log'];
 
 // Postgres returns COUNT/BIGINT as strings — turn numeric-looking id/count fields into numbers.
-const NUMERIC_KEYS = new Set(['n', 'm', 'used', 'bom_count', 'expires_at', 'id', 'line_count', 'order_id', 'order_line_id', 'movement_id', 'edit_count']);
+const NUMERIC_KEYS = new Set(['n', 'm', 'used', 'stops', 'department_id', 'all_lines', 'people', 'bom_count', 'expires_at', 'id', 'line_count', 'order_id', 'order_line_id', 'movement_id', 'edit_count']);
 function fixRow(r) {
   if (!r) return r;
   for (const k of Object.keys(r)) if (NUMERIC_KEYS.has(k) && typeof r[k] === 'string') r[k] = Number(r[k]);

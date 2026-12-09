@@ -139,9 +139,11 @@ async function viewDt() {
   const shiftLabel = (s) => { const st = dtHm(s.start_time), en = (st + s.length_min) % 1440; return `${s.name} ${s.start_time}–${dtPad(Math.floor(en / 60))}:${dtPad(en % 60)}`; };
 
   const date = h('input', { type: 'date', value: F.date, disabled: timer, onchange: (e) => { F.date = e.target.value; } });
-  const op = h('select', { onchange: (e) => { F.operator_id = e.target.value; dtStore.set('dt_op', e.target.value); } },
-    h('option', { value: '' }, M.employees.length ? '— Choose operator —' : '— No employees yet —'),
-    M.employees.map(e => h('option', { value: e.id }, e.plant_role && e.plant_role !== 'Operator' ? `${e.name} (${e.plant_role})` : e.name)));
+  const op = h('select', { onchange: (e) => { F.operator_id = e.target.value; dtStore.set('dt_op', e.target.value); } });
+  // People usual on the chosen line come first.
+  const fillOps = () => dtSet(op, h('option', { value: '' }, M.employees.length ? '— Choose operator —' : '— No employees yet —'),
+    ...operatorOptions(M.employees, F.machine_id, F.machine_id ? dtLine(F.machine_id) : ''));
+  fillOps();
   op.value = String(F.operator_id || '');
   const addName = canDo('names') ? h('button', { class: 'btn small ghost', type: 'button', onclick: () => {
     const nm = h('input', { placeholder: 'Full name' }), err = h('div', { class: 'err' });

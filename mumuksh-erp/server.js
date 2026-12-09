@@ -152,6 +152,8 @@ async function main() {
     await db.run('INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)',
       [username, 'Admin', bcrypt.hashSync(password, 10), 'admin', now()]);
   }
+  // Employees: the single usual machine becomes the first of the usual lines.
+  await db.run("UPDATE employees SET line_ids = '[' || machine_id || ']' WHERE machine_id IS NOT NULL AND line_ids = '[]' AND all_lines = 0");
   // One-time move to per-person access: admins become Super Admin; everyone else keeps exactly what their role gave them.
   for (const u of await db.all('SELECT id, role FROM users WHERE access IS NULL')) {
     if (u.role === 'admin') await db.run("UPDATE users SET is_super = 1, access = '[]' WHERE id = ?", [u.id]);
@@ -557,7 +559,9 @@ async function main() {
     res.json({
       machines: await db.all('SELECT id, name, code FROM machines WHERE active = 1 ORDER BY name'),
       shifts: await db.all('SELECT id, name, start_time, length_min FROM shifts WHERE active = 1 ORDER BY sort, id'),
-      employees: await db.all('SELECT id, code, name, plant_role, machine_id FROM employees WHERE active = 1 ORDER BY name'),
+      employees: await db.all(`SELECT e.id, e.code, e.name, e.plant_role, e.machine_id, e.line_ids, e.all_lines, e.work_area, d.name AS department
+        FROM employees e LEFT JOIN departments d ON d.id = e.department_id WHERE e.active = 1 ORDER BY e.name`),
+      departments: await db.all('SELECT id, name FROM departments WHERE active = 1 ORDER BY name'),
       faults: await db.all('SELECT no, name, category FROM faults WHERE active = 1 ORDER BY no'),
       skus: await db.all(`SELECT k.id, k.code, k.brand, k.product_id, p.category, p.name AS product_name, p.size
         FROM skus k JOIN products p ON p.id = k.product_id
@@ -621,61 +625,228 @@ async function main() {
     res.json({ ok: true });
   }));
 
+  // ---------- Departments ----------
+  app.get('/api/admin/departments', auth, need('masters'), wrap(async (req, res) => {
+    const rows = await db.all(`SELECT d.*, (SELECT COUNT(*) FROM employees e WHERE e.department_id = d.id AND e.active = 1) AS people
+      FROM departments d ORDER BY d.active DESC, d.name`);
+    for (const d of rows) { d.prefix = await prefixOf(db, d.id); d.next_code = await nextCode(db, d.prefix); }
+    res.json(rows);
+  }));
+  // ---------- Employee codes: PREFIX-NNN, made automatically. Numbers are never reused (people who left keep theirs)
+  // and have no upper limit (PR-999 is followed by PR-1000). The prefix belongs to the department.
+  const cleanPrefix = (p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  async function prefixOf(t, deptId) {
+    if (!deptId) return 'EMP';
+    const d = await t.get('SELECT name, code_prefix FROM departments WHERE id = ?', [deptId]);
+    if (!d) return 'EMP';
+    if (d.code_prefix) return d.code_prefix;
+    // Not set yet: the prefix most of its people already have, else the department's initials.
+    const n = {};
+    for (const e of await t.all("SELECT code FROM employees WHERE department_id = ? AND code <> ''", [deptId])) {
+      const m = /^([A-Za-z0-9]+)-\d+$/.exec(e.code); if (m) n[m[1].toUpperCase()] = (n[m[1].toUpperCase()] || 0) + 1;
+    }
+    const best = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+    if (best) return best[0];
+    const w = d.name.split(/\s+/).filter(Boolean);
+    return cleanPrefix(w.length > 1 ? w.map(x => x[0]).join('') : d.name.slice(0, 2)) || 'EMP';
+  }
+  async function nextCode(t, prefix) {
+    let max = 0;
+    for (const e of await t.all("SELECT code FROM employees WHERE code <> ''")) {
+      const m = /^([A-Za-z0-9]+)-(\d+)$/.exec(e.code);
+      if (m && m[1].toUpperCase() === prefix) max = Math.max(max, Number(m[2]));
+    }
+    return `${prefix}-${String(max + 1).padStart(3, '0')}`;
+  }
+  app.get('/api/admin/employees/next-code', auth, need('masters'), wrap(async (req, res) => {
+    res.json({ code: await nextCode(db, await prefixOf(db, Number(req.query.department_id) || null)) });
+  }));
+  const deptByName = async (t, name, create) => {
+    name = str(name, 60).replace(/\s+/g, ' ');
+    if (!name || name === '—' || name === '-') return null;
+    const d = await t.get('SELECT * FROM departments WHERE lower(name) = lower(?)', [name]);
+    if (d) return d.id;
+    if (!create) return undefined;
+    return (await t.run('INSERT INTO departments (name, created_at) VALUES (?, ?) RETURNING id', [name, now()])).id;
+  };
+  app.post('/api/admin/departments', auth, need('masters'), wrap(async (req, res) => {
+    const name = str(req.body.name, 60).replace(/\s+/g, ' ');
+    if (!name) throw bad('Department name is required');
+    if (await db.get('SELECT 1 AS x FROM departments WHERE lower(name) = lower(?)', [name])) throw bad(`${name} is already in the list`);
+    const r = await db.run('INSERT INTO departments (name, created_at) VALUES (?, ?) RETURNING id', [name, now()]);
+    await log(db, req.user, 'department_added', name);
+    res.json({ id: r.id });
+  }));
+  app.put('/api/admin/departments/:id', auth, need('masters'), wrap(async (req, res) => {
+    const d = await db.get('SELECT * FROM departments WHERE id = ?', [Number(req.params.id)]);
+    if (!d) return res.status(404).json({ error: 'Not found' });
+    const name = 'name' in req.body ? str(req.body.name, 60).replace(/\s+/g, ' ') : d.name;
+    if (!name) throw bad('Department name is required');
+    if (await db.get('SELECT 1 AS x FROM departments WHERE lower(name) = lower(?) AND id != ?', [name, d.id])) throw bad(`${name} is already in the list`);
+    const active = 'active' in req.body ? (req.body.active ? 1 : 0) : d.active;
+    const code_prefix = 'code_prefix' in req.body ? cleanPrefix(req.body.code_prefix) : d.code_prefix;
+    await db.run('UPDATE departments SET name = ?, active = ?, code_prefix = ? WHERE id = ?', [name, active, code_prefix, d.id]);
+    await log(db, req.user, 'department_changed', `${d.name}${name !== d.name ? ' → ' + name : ''}${active !== d.active ? (active ? ', shown' : ', hidden') : ''}`);
+    res.json({ ok: true });
+  }));
+
   // ---------- Employees ----------
-  const PLANT_ROLES = ['Operator', 'Supervisor', 'Store', 'Helper', 'Maintenance', 'Quality', 'Other'];
+  // Designation is free text (Operator, Asst. Operator, RM Operator, Shift In-charge …). Usual lines: several machines,
+  // or "all lines", plus a work area for places that aren't a machine (Packaging, Lab).
+  const parseIds = (txt) => { try { const a = JSON.parse(txt || '[]'); return Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []; } catch { return []; } };
   async function employeeFields(b, e = {}) {
     const name = 'name' in b ? str(b.name, 80).replace(/\s+/g, ' ') : e.name;
     if (!name) throw bad('Name is required');
     if (await db.get('SELECT 1 AS x FROM employees WHERE lower(name) = lower(?) AND id != ?', [name, e.id || 0])) throw bad(`${name} is already in the list`);
-    const plant_role = 'plant_role' in b ? str(b.plant_role, 20) : (e.plant_role || 'Operator');
-    if (!PLANT_ROLES.includes(plant_role)) throw bad('Choose a role from the list');
-    const code = 'code' in b ? str(b.code, 20) : (e.code || '');
+    const plant_role = 'plant_role' in b ? (str(b.plant_role, 40).replace(/\s+/g, ' ') || 'Operator') : (e.plant_role || 'Operator');
+    const code = 'code' in b ? str(b.code, 20).toUpperCase() : (e.code || '');
     if (code && await db.get('SELECT 1 AS x FROM employees WHERE lower(code) = lower(?) AND id != ?', [code, e.id || 0])) throw bad(`Code ${code} is already used`);
-    let machine_id = e.machine_id ?? null;
-    if ('machine_id' in b) {
-      machine_id = b.machine_id === '' || b.machine_id === null ? null : Number(b.machine_id);
-      if (machine_id !== null && !(await db.get('SELECT 1 AS x FROM machines WHERE id = ?', [machine_id]))) throw bad('Choose a machine from the list');
+    let department_id = e.department_id ?? null;
+    if ('department_id' in b) {
+      department_id = b.department_id === '' || b.department_id === null ? null : Number(b.department_id);
+      if (department_id !== null && !(await db.get('SELECT 1 AS x FROM departments WHERE id = ?', [department_id]))) throw bad('Choose a department from the list');
     }
+    let line_ids = parseIds(e.line_ids);
+    if ('line_ids' in b) {
+      line_ids = [...new Set((Array.isArray(b.line_ids) ? b.line_ids : []).map(Number).filter(Number.isInteger))];
+      for (const id of line_ids) if (!(await db.get('SELECT 1 AS x FROM machines WHERE id = ?', [id]))) throw bad('Choose lines from the list');
+    } else if ('machine_id' in b) line_ids = b.machine_id ? [Number(b.machine_id)] : [];
+    const all_lines = 'all_lines' in b ? (b.all_lines ? 1 : 0) : (Number(e.all_lines) || 0);
+    const work_area = 'work_area' in b ? str(b.work_area, 60) : (e.work_area || '');
     const mobile = 'mobile' in b ? str(b.mobile, 20) : (e.mobile || '');
     const active = 'active' in b ? (b.active ? 1 : 0) : (e.active ?? 1);
-    return { name, plant_role, code, machine_id, mobile, active };
+    let left_on = e.left_on || null;
+    if (!active) { if ('left_on' in b) { left_on = str(b.left_on, 10); if (!isDate(left_on)) throw bad('Choose the date they left'); } }
+    else left_on = null;
+    return { left_on, name, plant_role, code, department_id, line_ids: JSON.stringify(all_lines ? [] : line_ids), all_lines, work_area,
+      machine_id: all_lines ? null : (line_ids[0] ?? null), mobile, active };
   }
+  const EMP_COLS = ['code', 'name', 'plant_role', 'department_id', 'line_ids', 'all_lines', 'work_area', 'machine_id', 'mobile', 'active', 'left_on'];
   app.get('/api/admin/employees', auth, need('masters'), wrap(async (req, res) => {
-    res.json(await db.all(`SELECT e.*, m.name AS machine_name,
-      (SELECT COUNT(*) FROM slips s WHERE s.operator_id = e.id) AS used
-      FROM employees e LEFT JOIN machines m ON m.id = e.machine_id ORDER BY e.active DESC, e.name`));
+    res.json(await db.all(`SELECT e.*, d.name AS department,
+      (SELECT COUNT(*) FROM slips s WHERE s.operator_id = e.id) AS used,
+      (SELECT COUNT(*) FROM downtime_stops x WHERE x.operator_id = e.id AND x.deleted_at IS NULL) AS stops
+      FROM employees e LEFT JOIN departments d ON d.id = e.department_id ORDER BY e.active DESC, e.code = '', e.code, e.name`));
   }));
   app.post('/api/admin/employees', auth, need('masters'), wrap(async (req, res) => {
-    const f = await employeeFields(req.body);
-    const r = await db.run('INSERT INTO employees (code, name, plant_role, machine_id, mobile, active, created_at) VALUES (?,?,?,?,?,?,?) RETURNING id',
-      [f.code, f.name, f.plant_role, f.machine_id, f.mobile, 1, now()]);
-    await log(db, req.user, 'employee_added', `${f.name} (${f.plant_role})`);
-    res.json({ id: r.id });
-  }));
-  // Paste from Excel: one person per line — "Name" or "Name <tab> Role".
-  app.post('/api/admin/employees/bulk', auth, need('masters'), wrap(async (req, res) => {
-    const lines = String(req.body.text || '').split(/\r?\n/).map(l => l.split('\t').map(c => c.trim())).filter(c => c[0]);
-    if (lines.length > 500) throw bad('Up to 500 names at a time');
-    let added = 0; const skipped = [];
-    for (const [name, role] of lines) {
-      if (/^(name|employee|operator name|full name)$/i.test(name)) continue; // header row copied with the data
-      const plant_role = PLANT_ROLES.find(r => r.toLowerCase() === String(role || 'Operator').toLowerCase()) || 'Operator';
-      if (await db.get('SELECT 1 AS x FROM employees WHERE lower(name) = lower(?)', [name])) { skipped.push(name); continue; }
-      await db.run('INSERT INTO employees (name, plant_role, created_at) VALUES (?,?,?)', [str(name, 80), plant_role, now()]);
-      added++;
-    }
-    if (added) await log(db, req.user, 'employees_added', `${added} from a pasted list`);
-    res.json({ added, skipped });
+    const f = await employeeFields({ ...req.body, code: '', active: 1 });
+    let r;
+    await db.tx(async (t) => {
+      f.code = await nextCode(t, await prefixOf(t, f.department_id)); // always the next free number
+      r = await t.run(`INSERT INTO employees (${EMP_COLS.join(', ')}, created_at) VALUES (${EMP_COLS.map(() => '?').join(',')},?) RETURNING id`,
+        [...EMP_COLS.map(k => f[k]), now()]);
+    });
+    await log(db, req.user, 'employee_added', `${f.code ? f.code + ' ' : ''}${f.name} (${f.plant_role})`);
+    res.json({ id: r.id, code: f.code });
   }));
   app.put('/api/admin/employees/:id', auth, need('masters'), wrap(async (req, res) => {
     const e = await db.get('SELECT * FROM employees WHERE id = ?', [Number(req.params.id)]);
     if (!e) return res.status(404).json({ error: 'Not found' });
     const f = await employeeFields(req.body, e);
-    await db.run('UPDATE employees SET code = ?, name = ?, plant_role = ?, machine_id = ?, mobile = ?, active = ? WHERE id = ?',
-      [f.code, f.name, f.plant_role, f.machine_id, f.mobile, f.active, e.id]);
-    const ch = ['name', 'plant_role', 'code', 'machine_id', 'mobile', 'active'].filter(k => String(f[k] ?? '') !== String(e[k] ?? ''));
+    await db.run(`UPDATE employees SET ${EMP_COLS.map(k => k + ' = ?').join(', ')} WHERE id = ?`, [...EMP_COLS.map(k => f[k]), e.id]);
+    const ch = EMP_COLS.filter(k => k !== 'machine_id' && String(f[k] ?? '') !== String(e[k] ?? ''));
     if (ch.length) await log(db, req.user, 'employee_changed', `${e.name}: ${ch.map(k => `${k} ${e[k] ?? ''} → ${f[k] ?? ''}`).join(', ')}`);
     res.json({ ok: true });
+  }));
+
+  // Paste from Excel. With a header row the columns are found by name (Code, Name, Designation, Department, Usual line(s),
+  // Mobile); without one: "Name" or "Name <tab> Designation". preview: true only says what would happen.
+  // A row updates an existing person when the code matches, else the full name, else a short name already in the list
+  // ("Kamal" → "Kamal Mujalde") – the admin sees and can change every match before saving.
+  app.post('/api/admin/employees/bulk', auth, need('masters'), wrap(async (req, res) => {
+    let lines = String(req.body.text || '').split(/\r?\n/).map(l => l.split('\t').map(c => c.trim())).filter(c => c.some(Boolean));
+    if (lines.length > 500) throw bad('Up to 500 people at a time');
+    const H = { code: /^(emp\.?\s*)?(code|id|emp\s*no\.?|employee\s*code)$/i, name: /^(name|employee|employee name|full name|operator name)$/i,
+      desig: /^(designation|role|post|position)$/i, dept: /^(department|dept\.?)$/i, lines: /^(usual\s*)?(line|lines|line\(s\)|machine|machines)/i,
+      mobile: /^(mobile|phone|contact)/i };
+    let ix = { code: -1, name: 0, desig: 1, dept: -1, lines: -1, mobile: -1 };
+    if (lines.length && lines[0].some(c => H.name.test(c))) {
+      const hd = lines.shift(); ix = {};
+      for (const k in H) ix[k] = hd.findIndex(c => H[k].test(c));
+      if (ix.name < 0) throw bad('No “Name” column found in the header row');
+    }
+    const cell = (r, k) => (ix[k] >= 0 ? (r[ix[k]] || '') : '').replace(/^[—–-]$/, '').trim();
+    const machines = await db.all('SELECT id, name, code FROM machines');
+    const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const findLine = (tok) => machines.find(m => norm(m.name) === norm(tok) || (m.code && norm(m.code) === norm(tok)));
+    // "Line 1, 2, 3" → Line 1, Line 2, Line 3; "All lines" → all; anything that isn't a machine → work area.
+    const parseLines = (txt) => {
+      const out = { ids: [], all: 0, area: [], unknown: [] };
+      let prefix = 'Line ';
+      for (let tok of String(txt || '').split(/[,;/&+]|\band\b/i).map(x => x.trim()).filter(Boolean)) {
+        if (/^all(\s+lines?)?$/i.test(tok)) { out.all = 1; continue; }
+        const m0 = /^(.*?\D)\s*(\d+)$/.exec(tok); if (m0) prefix = m0[1].trim() + ' ';
+        if (/^\d+$/.test(tok)) tok = prefix + tok;
+        const m = findLine(tok);
+        if (m) out.ids.push(m.id);
+        else if (/^line\s*\d+$/i.test(tok)) out.unknown.push(tok);
+        else out.area.push(tok);
+      }
+      out.ids = [...new Set(out.ids)];
+      return out;
+    };
+    const emps = await db.all('SELECT * FROM employees');
+    const depts = await db.all('SELECT id, name FROM departments');
+    const used = new Set();
+    const rows = [];
+    for (const [i, r] of lines.entries()) {
+      const name = cell(r, 'name').replace(/\s+/g, ' ');
+      if (!name) continue;
+      const code = cell(r, 'code').toUpperCase();
+      const L = parseLines(cell(r, 'lines'));
+      const row = { row: i + 1, code, name, designation: cell(r, 'desig') || 'Operator', department: cell(r, 'dept'), mobile: cell(r, 'mobile'),
+        line_ids: L.ids, all_lines: L.all, work_area: L.area.join(', '), unknown_lines: L.unknown, lines_text: cell(r, 'lines') };
+      // Find who this row is.
+      let match = null, how = '';
+      if (code) { match = emps.find(e => e.code && e.code.toLowerCase() === code.toLowerCase()); how = 'same code'; }
+      if (!match) { match = emps.find(e => !used.has(e.id) && e.name.toLowerCase() === name.toLowerCase()); how = 'same name'; }
+      if (!match) {
+        const first = name.split(' ')[0].toLowerCase();
+        const cands = emps.filter(e => !used.has(e.id) && !e.code && !e.name.includes(' ') && e.name.toLowerCase() === first);
+        if (cands.length === 1) { match = cands[0]; how = `short name “${match.name}”`; }
+      }
+      if (match) used.add(match.id);
+      row.match_id = match ? match.id : null; row.match_name = match ? match.name : ''; row.match_how = match ? how : '';
+      rows.push(row);
+    }
+    // Two pasted rows for the same short name (Vinay Raj Singh, Vinay Kumar Giri): the operator keeps it, the other is new.
+    // (Handled by "used" above: the first row in the list wins; the preview lets the admin change it.)
+    if (req.body.preview) {
+      return res.json({ rows, departments_new: [...new Set(rows.map(r => r.department).filter(d => d && !depts.some(x => x.name.toLowerCase() === d.toLowerCase())))],
+        candidates: emps.filter(e => !e.code).map(e => ({ id: e.id, name: e.name, active: !!e.active })) });
+    }
+    // Save: the page sends back the rows with the admin's chosen match for each.
+    const pick = Array.isArray(req.body.rows) ? req.body.rows : rows;
+    let added = 0, updated = 0; const errors = [];
+    await db.tx(async (t) => {
+      const seen = new Set();
+      for (const x of pick) {
+        try {
+          const name = str(x.name, 80).replace(/\s+/g, ' '); if (!name) continue;
+          const target = x.match_id ? await t.get('SELECT * FROM employees WHERE id = ?', [Number(x.match_id)]) : null;
+          if (target && seen.has(target.id)) throw new Error(`${target.name} is chosen for two rows`);
+          if (target) seen.add(target.id);
+          const department_id = await deptByName(t, x.department, true);
+          const code = str(x.code, 20).toUpperCase() || (target && target.code) || await nextCode(t, await prefixOf(t, department_id));
+          if (code && await t.get('SELECT 1 AS x FROM employees WHERE lower(code) = lower(?) AND id != ?', [code, target ? target.id : 0])) throw new Error(`code ${code} is already used`);
+          if (await t.get('SELECT 1 AS x FROM employees WHERE lower(name) = lower(?) AND id != ?', [name, target ? target.id : 0])) throw new Error(`${name} is already in the list`);
+          const ids = (Array.isArray(x.line_ids) ? x.line_ids : []).map(Number).filter(Number.isInteger);
+          const all = x.all_lines ? 1 : 0;
+          const v = { code, name, plant_role: str(x.designation, 40) || 'Operator', department_id, line_ids: JSON.stringify(all ? [] : ids), all_lines: all,
+            work_area: str(x.work_area, 60), machine_id: all ? null : (ids[0] ?? null), mobile: str(x.mobile, 20) || (target ? target.mobile : ''), active: 1, left_on: null };
+          if (target) {
+            await t.run(`UPDATE employees SET ${EMP_COLS.map(k => k + ' = ?').join(', ')} WHERE id = ?`, [...EMP_COLS.map(k => v[k]), target.id]);
+            updated++;
+          } else {
+            await t.run(`INSERT INTO employees (${EMP_COLS.join(', ')}, created_at) VALUES (${EMP_COLS.map(() => '?').join(',')},?)`, [...EMP_COLS.map(k => v[k]), now()]);
+            added++;
+          }
+        } catch (err) { errors.push(`Row ${x.row}: ${err.message}`); }
+      }
+      if (errors.length) throw bad('Nothing saved. ' + errors.join(' · '));
+      await log(t, req.user, 'employees_pasted', `${added} added, ${updated} updated from a pasted list`);
+    });
+    res.json({ added, updated, skipped: [] });
   }));
 
   // ---------- Fault list (used by the Downtime module) ----------
@@ -1383,7 +1554,7 @@ async function main() {
   }));
 
   // ================= Module 2: Downtime Log (downtime.js) =================
-  require('./downtime').register(app, { db, auth, need, wrap, bad, log, str, isDate, now });
+  require('./downtime').register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode: async (deptId) => nextCode(db, await prefixOf(db, deptId)) });
 
   // ================= One-time upgrades of older data =================
   // 1) Machines typed as free text become entries in the machine list.

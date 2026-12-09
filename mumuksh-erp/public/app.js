@@ -374,10 +374,12 @@ function planFields(s, editable, masters, { productId = () => null, onSku = () =
   const sku = skuPicker(skus, { value: s.sku_id || null, disabled: !editable, productId, onPick: onSku });
   if (!s.sku_id && s.brand_sku) sku.el.querySelector('input').value = s.brand_sku;
   // Operator comes from the Employees master; an older order keeps the name that was typed.
-  const emps = (masters.employees || []).slice().sort((x, y) => (['Operator', 'Supervisor'].includes(y.plant_role) - ['Operator', 'Supervisor'].includes(x.plant_role)) || x.name.localeCompare(y.name));
+  const emps = (masters.employees || []).slice();
   if (s.operator_id && !emps.some(e => e.id === s.operator_id)) emps.push({ id: s.operator_id, name: s.operator + ' (hidden)' });
-  const op = h('select', { disabled: !editable }, h('option', { value: '' }, emps.length ? '— Choose operator —' : '— No employees yet —'),
-    emps.map(e => h('option', { value: e.id }, e.plant_role && e.plant_role !== 'Operator' ? `${e.name} (${e.plant_role})` : e.name)));
+  const op = h('select', { disabled: !editable });
+  const fillOps = () => { const keep = op.value; dtSet(op, h('option', { value: '' }, emps.length ? '— Choose operator —' : '— No employees yet —'),
+    ...operatorOptions(emps, mach.value, mach.selectedOptions[0] && mach.selectedOptions[0].textContent)); op.value = keep; };
+  fillOps(); mach.addEventListener('change', fillOps);
   op.value = s.operator_id ? String(s.operator_id) : '';
   const typedOp = !s.operator_id && s.operator ? s.operator : '';
   if (typedOp) { op.append(h('option', { value: '__typed' }, typedOp)); op.value = '__typed'; }
@@ -1450,10 +1452,111 @@ function uaBulk(meta, users) {
       } }, 'Apply')));
 }
 
+// ---------- Employees: helpers shared by the master screen and the operator dropdowns ----------
+const DESIGNATIONS = ['Operator', 'Asst. Operator', 'RM Operator', 'Shift In-charge', 'Supervisor', 'Helper', 'Line Checker', 'Lab Asst.', 'QC Manager', 'Maintenance', 'Store In-charge'];
+const empLineIds = (e) => { try { return JSON.parse(e.line_ids || '[]').map(Number); } catch { return []; } };
+const empLinesText = (e, machines) => [Number(e.all_lines) ? 'All lines' : empLineIds(e).map(id => (machines.find(m => m.id === id) || {}).name).filter(Boolean).join(', '), e.work_area].filter(Boolean).join(' · ');
+const empOnLine = (e, machineId) => !!machineId && (Number(e.all_lines) === 1 || empLineIds(e).includes(Number(machineId)));
+// Operator dropdown: people usual on the chosen line first, then other production people, then everyone else.
+function operatorOptions(emps, machineId, lineName) {
+  const label = (e) => `${e.name}${e.plant_role && e.plant_role !== 'Operator' ? ' · ' + e.plant_role : ''}`;
+  const prod = (e) => e.department ? /production/i.test(e.department) : /operator|in-?charge|supervisor/i.test(e.plant_role || '');
+  const sorted = emps.slice().sort((a, b) => a.name.localeCompare(b.name));
+  const onLine = sorted.filter(e => empOnLine(e, machineId)), rest = sorted.filter(e => !empOnLine(e, machineId));
+  const groups = [[machineId ? `Usually on ${lineName || 'this line'}` : '', onLine], [onLine.length ? 'Other production' : 'Production', rest.filter(prod)], ['Everyone else', rest.filter(e => !prod(e))]];
+  const used = groups.filter(g => g[1].length);
+  if (used.length < 2) return sorted.map(e => h('option', { value: e.id }, label(e)));
+  return used.map(([t, list]) => h('optgroup', { label: t }, list.map(e => h('option', { value: e.id }, label(e)))));
+}
+function empEdit(e, { machines, deptSel, route }) {
+  e = e || { name: '', code: '', plant_role: 'Operator', department_id: null, line_ids: '[]', all_lines: 0, work_area: '', mobile: '' };
+  const nm = h('input', { value: e.name, placeholder: 'Full name' });
+  const ds = h('input', { value: e.plant_role || '', list: 'desigList', placeholder: 'e.g. Operator' }), dp = deptSel(e.department_id);
+  // A new person's code is made by the server: the next number of the department's prefix. Shown here as a preview.
+  const cd = h('input', { value: e.code || '', placeholder: 'e.g. PR-022', disabled: !e.id, title: e.id ? 'Change only to correct a mistake' : 'Made automatically' });
+  const showNext = async () => { if (e.id) return; try { const r = await api('GET', '/api/admin/employees/next-code?department_id=' + (dp.value || '')); cd.value = r.code + '  (auto)'; } catch { cd.value = 'auto'; } };
+  dp.addEventListener('change', showNext); showNext();
+  const all = h('input', { type: 'checkbox', checked: Number(e.all_lines) === 1 });
+  const ids = new Set(empLineIds(e));
+  const boxes = machines.map(m => { const b = h('input', { type: 'checkbox', checked: ids.has(m.id) }); return { m, b }; });
+  const lineBox = h('div', { class: 'emplines' }, h('label', { class: 'chk' }, all, ' All lines'), boxes.map(({ m, b }) => h('label', { class: 'chk' }, b, ' ' + m.name)));
+  const syncAll = () => boxes.forEach(({ b }) => { b.disabled = all.checked; }); all.addEventListener('change', syncAll); syncAll();
+  const wa = h('input', { value: e.work_area || '', placeholder: 'optional, e.g. Packaging, Lab' }), mb = h('input', { value: e.mobile || '', placeholder: 'optional' });
+  const err = h('div', { class: 'err' });
+  const dlg = dtModal(h('h2', {}, e.id ? `Edit ${e.name}` : 'Add employee'),
+    h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Code', cd), h('label', { class: 'f' }, 'Name', nm), h('label', { class: 'f' }, 'Designation', ds),
+      h('label', { class: 'f' }, 'Department', dp), h('label', { class: 'f' }, 'Work area (not a machine)', wa), h('label', { class: 'f' }, 'Mobile', mb)),
+    h('div', { class: 'f', style: 'margin-top:10px' }, h('span', { style: 'font-weight:600;font-size:13px' }, 'Usual line(s)'), lineBox), err,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn', type: 'button', onclick: async () => {
+        err.textContent = '';
+        const body = { ...(e.id ? { code: cd.value } : {}), name: nm.value, plant_role: ds.value, department_id: dp.value, all_lines: all.checked,
+          line_ids: boxes.filter(x => x.b.checked).map(x => x.m.id), work_area: wa.value, mobile: mb.value };
+        try { const r = await api(e.id ? 'PUT' : 'POST', '/api/admin/employees' + (e.id ? '/' + e.id : ''), body); toast(e.id ? 'Saved' : `${nm.value.trim()} added as ${r.code}`); dlg.close(); route(); }
+        catch (x) { err.textContent = x.message; }
+      } }, e.id ? 'Save' : 'Add employee')));
+  (e.id ? ds : nm).focus();
+}
+function empLeft(e) {
+  const dt = h('input', { type: 'date', value: today(), max: today() });
+  const err = h('div', { class: 'err' });
+  const dlg = dtModal(h('h2', {}, `Mark ${e.name} as left`),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, `They disappear from the operator dropdowns. Their old entries stay, and code ${e.code || '—'} is never given to anyone else.`),
+    h('label', { class: 'f' }, 'Left on', dt), err,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+        try { await api('PUT', '/api/admin/employees/' + e.id, { active: false, left_on: dt.value }); toast(`${e.name} marked as left`); dlg.close(); route(); }
+        catch (x) { err.textContent = x.message; }
+      } }, 'Mark left')));
+}
+// Paste the employee table from Excel → preview (who is new, who is updated) → save.
+function empPaste(machines) {
+  const ta = h('textarea', { placeholder: 'Code\tName\tDesignation\tDepartment\tUsual line(s)\nPR-001\tKamal Mujalde\tOperator\tProduction\tLine 3', style: 'min-height:160px;font-family:monospace;width:100%' });
+  const out = h('div', {}), err = h('div', { class: 'err' });
+  const go = h('button', { class: 'btn', type: 'button' }, 'Check');
+  let P = null;
+  const mName = (id) => (machines.find(m => m.id === id) || {}).name || '?';
+  const drawPreview = () => {
+    const nNew = P.rows.filter(r => !r.match_id).length, nUpd = P.rows.length - nNew;
+    const unknown = [...new Set(P.rows.flatMap(r => r.unknown_lines))];
+    dtSet(out, h('p', {}, h('b', {}, `${P.rows.length} rows: ${nNew} new, ${nUpd} update someone already in the list.`),
+        P.departments_new.length ? ` New departments: ${P.departments_new.join(', ')}.` : ''),
+      unknown.length ? h('p', { class: 'infobox' }, `Not in Machines / lines: ${unknown.join(', ')}. Add those lines first, or they are left out.`) : null,
+      h('div', { class: 'tablewrap', style: 'max-height:50vh;overflow:auto' }, h('table', { class: 't' },
+        h('thead', {}, h('tr', {}, ['Code', 'Name', 'Designation', 'Department', 'Lines / area', 'Saves as'].map(x => h('th', {}, x)))),
+        h('tbody', {}, P.rows.map(r => {
+          const sel = h('select', { onchange: () => { r.match_id = sel.value ? Number(sel.value) : null; drawPreview(); } }, h('option', { value: '' }, 'New person'),
+            P.candidates.map(c => h('option', { value: c.id }, `Update “${c.name}”${c.active ? '' : ' (left)'}`)),
+            r.match_id && !P.candidates.some(c => c.id === r.match_id) ? h('option', { value: r.match_id }, `Update ${r.match_name} (${r.match_how})`) : null);
+          sel.value = r.match_id ? String(r.match_id) : '';
+          return h('tr', {}, h('td', {}, r.code || h('span', { class: 'muted' }, 'auto')), h('td', {}, r.name), h('td', {}, r.designation), h('td', {}, r.department || '—'),
+            h('td', {}, [r.all_lines ? 'All lines' : r.line_ids.map(mName).join(', '), r.work_area].filter(Boolean).join(' · ') || '—'),
+            h('td', {}, sel, r.match_id && r.match_how.startsWith('short') ? h('div', { class: 'muted', style: 'font-size:11px' }, 'matched by first name – check') : null));
+        })))),
+      h('p', { class: 'muted', style: 'font-size:12px' }, 'Short names already in the list (from the downtime entries) are completed with the full name, code and details, so their old entries stay linked. Change “Saves as” where a match is wrong.'));
+    go.textContent = `Save ${P.rows.length} employees`;
+  };
+  go.onclick = async () => {
+    err.textContent = '';
+    try {
+      if (!P) { P = await api('POST', '/api/admin/employees/bulk', { text: ta.value, preview: true });
+        if (!P.rows.length) { P = null; throw new Error('No rows found. Copy the columns from Excel including the header row.'); }
+        ta.style.display = 'none'; drawPreview(); return; }
+      const r = await api('POST', '/api/admin/employees/bulk', { text: ta.value, rows: P.rows });
+      toast(`${r.added} added, ${r.updated} updated`); dlg.close(); route();
+    } catch (x) { err.textContent = x.message; }
+  };
+  const dlg = dtModal(h('h2', {}, 'Paste employees from Excel'),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, 'Copy the table from Excel with its header row: Code, Name, Designation, Department, Usual line(s) (Mobile optional). “Line 1, 2, 3” and “All lines” are understood; anything that isn’t a line, like Packaging or Lab, becomes the work area.'),
+    ta, out, err,
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'), go));
+  dlg.classList.add('wide');
+  ta.focus();
+}
+
 // ---------- Shared masters (admin): machines / lines, shifts, employees, fault list ----------
 // Every ERP module reads these lists. Hide or switch off an entry instead of deleting it — old records keep it.
-const MASTER_TABS = [['machines', 'Machines / lines'], ['shifts', 'Shifts'], ['employees', 'Employees'], ['faults', 'Fault list']];
-const PLANT_ROLES = ['Operator', 'Supervisor', 'Store', 'Helper', 'Maintenance', 'Quality', 'Other'];
+const MASTER_TABS = [['machines', 'Machines / lines'], ['shifts', 'Shifts'], ['departments', 'Departments'], ['employees', 'Employees'], ['faults', 'Fault list']];
 const guard = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message, true); } };
 const activePill = (on, off = 'Hidden') => on ? h('span', { class: 'pill' }, 'Active') : h('span', { class: 'pill off' }, off);
 const table = (heads, rows) => h('div', { class: 'tablewrap' }, h('table', { class: 't' },
@@ -1515,28 +1618,57 @@ async function viewMasters(tab) {
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: guard(async () => { await api('POST', '/api/admin/shifts', { name: nm.value, start_time: st.value, length_min: ln.value }); toast('Shift added'); route(); }) }, 'Add shift'))));
   }
 
-  if (tab === 'employees') {
-    const [emps, machines] = await Promise.all([api('GET', '/api/admin/employees'), api('GET', '/api/admin/machines')]);
-    const roleSel = (v) => { const r = h('select', {}, PLANT_ROLES.map(x => h('option', { value: x }, x))); r.value = v || 'Operator'; return r; };
-    const machSel = (v) => { const m = h('select', {}, h('option', { value: '' }, '—'), machines.map(x => h('option', { value: x.id }, x.name))); m.value = v ? String(v) : ''; return m; };
-    const nm = h('input', { placeholder: 'Full name' }), rl = roleSel('Operator'), cd = h('input', { placeholder: 'optional, e.g. E014' }), mc = machSel(null), mb = h('input', { placeholder: 'optional' });
-    const rows = emps.map(e => {
-      const n = h('input', { value: e.name }), r = roleSel(e.plant_role), c = h('input', { value: e.code || '', style: 'width:90px' }), m = machSel(e.machine_id), p = h('input', { value: e.mobile || '', style: 'width:120px' });
-      return h('tr', {}, h('td', {}, n), h('td', {}, r), h('td', {}, c), h('td', {}, m), h('td', {}, p), h('td', { class: 'muted' }, e.used ? `${e.used} orders` : ''),
-        h('td', {}, activePill(e.active, 'Left')),
+  if (tab === 'departments') {
+    const depts = await api('GET', '/api/admin/departments');
+    const nm = h('input', { placeholder: 'e.g. Production' });
+    const rows = depts.map(d => { const n = h('input', { value: d.name }), px = h('input', { value: d.prefix, style: 'width:90px;text-transform:uppercase', maxlength: 6 });
+      return h('tr', {}, h('td', {}, n), h('td', {}, px), h('td', { class: 'muted' }, d.next_code), h('td', { class: 'num' }, d.people || ''), h('td', {}, activePill(d.active)),
         h('td', { class: 'num', style: 'white-space:nowrap' },
-          h('button', { class: 'btn small ghost', onclick: guard(async () => { await api('PUT', '/api/admin/employees/' + e.id, { name: n.value, plant_role: r.value, code: c.value, machine_id: m.value, mobile: p.value }); toast('Saved'); }) }, 'Save'), ' ',
-          h('button', { class: 'btn small ghost', onclick: guard(async () => { await api('PUT', '/api/admin/employees/' + e.id, { active: !e.active }); route(); }) }, e.active ? 'Mark left' : 'Bring back')));
-    });
-    return render(head, h('div', { class: 'card' }, h('h2', {}, 'Add employee'),
-      h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Name', nm), h('label', { class: 'f' }, 'Role in plant', rl), h('label', { class: 'f' }, 'Code', cd),
-        h('label', { class: 'f' }, 'Usual machine / line', mc), h('label', { class: 'f' }, 'Mobile', mb)),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: guard(async () => {
-        await api('POST', '/api/admin/employees', { name: nm.value, plant_role: rl.value, code: cd.value, machine_id: mc.value, mobile: mb.value }); toast('Employee added'); route(); }) }, 'Add employee'))),
-      pasteCard('Paste many names from Excel', 'Daulat\tOperator\nManish\tOperator\nRavi\tSupervisor', '/api/admin/employees/bulk', 'employees'),
-      h('div', { class: 'card' }, h('h2', {}, `Employees (${emps.filter(e => e.active).length} active)`),
-        h('p', { class: 'muted', style: 'font-size:12px;margin-top:-6px' }, 'These names fill the Operator dropdown on production orders and, next, in the Downtime Log. This list is separate from app logins (Users).'),
-        emps.length ? table(['Name', 'Role', 'Code', 'Usual line', 'Mobile', 'Used in', 'Status', ''], rows) : h('p', { class: 'muted' }, 'No employees yet.')));
+          h('button', { class: 'btn small ghost', onclick: guard(async () => { await api('PUT', '/api/admin/departments/' + d.id, { name: n.value, code_prefix: px.value }); toast('Saved'); route(); }) }, 'Save'), ' ',
+          h('button', { class: 'btn small ghost', onclick: guard(async () => { await api('PUT', '/api/admin/departments/' + d.id, { active: !d.active }); route(); }) }, d.active ? 'Hide' : 'Show'))); });
+    return render(head, h('div', { class: 'card' }, h('h2', {}, 'Add department'),
+      h('div', { class: 'row', style: 'gap:8px;align-items:flex-end;flex-wrap:wrap' }, h('label', { class: 'f', style: 'min-width:240px' }, 'Name', nm),
+        h('button', { class: 'btn', onclick: guard(async () => { await api('POST', '/api/admin/departments', { name: nm.value }); toast('Department added'); route(); }) }, 'Add department')),
+      h('p', { class: 'muted', style: 'font-size:12px' }, 'Departments are also created automatically when you paste employees from Excel.')),
+      h('div', { class: 'card' }, h('h2', {}, `Departments (${depts.filter(d => d.active).length})`),
+        h('p', { class: 'muted', style: 'font-size:12px;margin-top:-6px' }, 'New employees get the next code of their department’s prefix automatically (PR-022, PR-023 … no upper limit). Codes of people who left are never given again.'),
+        depts.length ? table(['Department', 'Code prefix', 'Next code', 'People', 'Status', ''], rows) : h('p', { class: 'muted' }, 'No departments yet.')));
+  }
+
+  if (tab === 'employees') {
+    const [emps, machines, depts] = await Promise.all([api('GET', '/api/admin/employees'), api('GET', '/api/admin/machines'), api('GET', '/api/admin/departments')]);
+    const activeM = machines.filter(m => m.active);
+    const dl = h('datalist', { id: 'desigList' }, [...new Set([...DESIGNATIONS, ...emps.map(e => e.plant_role).filter(Boolean)])].map(x => h('option', { value: x })));
+    const deptSel = (v) => { const s = h('select', {}, h('option', { value: '' }, '—'), depts.filter(d => d.active || d.id === v).map(d => h('option', { value: d.id }, d.name))); s.value = v ? String(v) : ''; return s; };
+    const F = { q: '', dept: '', st: 'working' };
+    const listBox = h('div', {});
+    const draw = () => {
+      const term = F.q.trim().toLowerCase();
+      const shown = emps.filter(e => (F.st === 'all' || (F.st === 'left') === !e.active) && (!term || `${e.code} ${e.name} ${e.plant_role}`.toLowerCase().includes(term)) && (!F.dept || String(e.department_id || '') === F.dept || (F.dept === 'none' && !e.department_id)));
+      dtSet(listBox, shown.length ? table(['Code', 'Name', 'Designation', 'Department', 'Usual line(s)', 'Used in', 'Status', ''], shown.map(e => h('tr', { class: e.active ? '' : 'dim' },
+        h('td', {}, h('b', {}, e.code || '—')), h('td', {}, e.name, e.mobile ? h('div', { class: 'muted', style: 'font-size:12px' }, e.mobile) : null),
+        h('td', {}, e.plant_role), h('td', {}, e.department || h('span', { class: 'muted' }, '—')),
+        h('td', {}, empLinesText(e, machines) || h('span', { class: 'muted' }, '—')),
+        h('td', { class: 'muted', style: 'font-size:12px' }, [e.stops ? `${e.stops} stops` : '', e.used ? `${e.used} orders` : ''].filter(Boolean).join(' · ')),
+        h('td', {}, e.active ? activePill(1) : h('span', { class: 'pill off' }, e.left_on ? `Left ${dmy(e.left_on)}` : 'Left')),
+        h('td', { class: 'num', style: 'white-space:nowrap' }, h('button', { class: 'btn small ghost', onclick: () => empEdit(e, { machines: activeM, deptSel, route }) }, 'Edit'), ' ',
+          e.active ? h('button', { class: 'btn small ghost', onclick: () => empLeft(e) }, 'Mark left')
+            : h('button', { class: 'btn small ghost', onclick: guard(async () => { if (!confirm(`Bring ${e.name} back? They keep code ${e.code || '—'}.`)) return; await api('PUT', '/api/admin/employees/' + e.id, { active: true }); toast(`${e.name} is back`); route(); }) }, 'Bring back')))))
+        : h('p', { class: 'muted' }, emps.length ? 'No one matches.' : 'No employees yet.'));
+    };
+    const q = h('input', { type: 'search', placeholder: 'Search code, name or designation', oninput: () => { F.q = q.value; draw(); } });
+    const nLeft = emps.filter(e => !e.active).length;
+    const fs = h('select', { onchange: () => { F.st = fs.value; draw(); } }, h('option', { value: 'working' }, `Working (${emps.length - nLeft})`), h('option', { value: 'left' }, `Left (${nLeft})`), h('option', { value: 'all' }, `All (${emps.length})`));
+    const fd = h('select', { onchange: () => { F.dept = fd.value; draw(); } }, h('option', { value: '' }, 'All departments'), depts.map(d => h('option', { value: d.id }, d.name)), h('option', { value: 'none' }, 'No department'));
+    draw();
+    const byDept = depts.filter(d => d.people).map(d => `${d.name} ${d.people}`).join(' · ');
+    return render(head, dl, h('div', { class: 'card' }, h('div', { class: 'row', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' },
+        h('div', {}, h('h2', { style: 'margin:0' }, `Employees (${emps.filter(e => e.active).length} active)`), byDept ? h('div', { class: 'muted', style: 'font-size:12px' }, byDept) : null),
+        h('div', { class: 'row', style: 'gap:8px' }, h('button', { class: 'btn', onclick: () => empEdit(null, { machines: activeM, deptSel, route }) }, '+ Add employee'),
+          h('button', { class: 'btn ghost', onclick: () => empPaste(machines) }, 'Paste from Excel'))),
+      h('div', { class: 'row', style: 'gap:8px;margin:12px 0;flex-wrap:wrap' }, h('div', { style: 'flex:2;min-width:200px' }, q), h('div', { style: 'flex:1;min-width:160px' }, fd), h('div', { style: 'flex:1;min-width:140px' }, fs)),
+      listBox,
+      h('p', { class: 'muted', style: 'font-size:12px;margin-top:10px' }, 'These people fill the Operator dropdowns in RM Issue and the Downtime Log; people usual on the chosen line come first. This list is separate from app logins (Users & access).')));
   }
 
   // Fault list

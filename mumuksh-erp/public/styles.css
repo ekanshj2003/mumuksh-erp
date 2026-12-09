@@ -574,3 +574,13 @@ h2.sect { font: 800 19px "Red Hat Display", sans-serif; margin: 28px 0 12px; col
   .dtcatfaults { padding: 4px 0 10px 6px; }
   .dtcatfaults table.t td, .dtcatfaults table.t th { padding: 5px 4px; font-size: 12px; white-space: normal; }
 }
+
+/* Employees */
+dialog.dtdialog.wide { width: min(1040px, 96vw); }
+dialog.dtdialog .card { max-height: 92vh; overflow: auto; }
+.emplines { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.emplines .chk, label.chk { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; cursor: pointer; }
+.emplines .chk:first-child { font-weight: 700; padding-right: 12px; border-right: 1px solid var(--line); }
+tr.dim td { opacity: .55; }
+.emplines .chk { flex-direction: row !important; white-space: nowrap; margin: 0; }
+.emplines .chk input { width: 16px; height: 16px; margin: 0; flex: none; }
