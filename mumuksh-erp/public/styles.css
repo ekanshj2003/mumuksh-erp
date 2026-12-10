@@ -655,3 +655,39 @@ tr.dim td { opacity: .55; }
 .dtdaxis { position: relative; display: block; transform: none; }
 .dtdaxis span { position: absolute; right: 0; transform: translateY(50%); line-height: 1; }
 .dtdb .v { background: rgba(255,255,255,.85); border-radius: 4px; padding: 0 3px; position: relative; z-index: 2; }
+tr.click { cursor: pointer; }
+tr.click:hover td, tr.click:active td { background: #E7F1F1; }
+td.lnk { color: var(--navy); font-weight: 600; text-decoration: underline; text-decoration-color: #b7d3d5; text-underline-offset: 3px; }
+.dtbar.click { cursor: pointer; border-radius: 8px; }
+.dtbar.click:hover, .dtbar.click:active { background: #E7F1F1; }
+.dtbar.click .nm { color: var(--navy); }
+details.dtfold > summary { cursor: pointer; font-weight: 700; color: var(--navy); }
+details.dtfold[open] > summary { margin-bottom: 12px; }
+/* Entries as cards on a phone */
+@media (max-width: 700px) {
+  .tablewrap:has(table.dtt) { border: 0; background: none; overflow: visible; }
+  table.dtt, table.dtt tbody { display: block; min-width: 0; }
+  table.dtt thead { display: none; }
+  table.dtt tbody tr:not(.dtoff) { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "date min" "meta min" "fault fault" "op op" "rem rem" "act act";
+    background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; margin-bottom: 10px; column-gap: 10px; }
+  table.dtt tbody tr td { border: 0; padding: 1px 0; background: none !important; }
+  table.dtt .c-date { grid-area: date; }
+  table.dtt .c-shift, table.dtt .c-line, table.dtt .c-time { grid-area: meta; }
+  table.dtt .c-shift { justify-self: start; } table.dtt .c-line { justify-self: start; padding-left: 4.2em; } table.dtt .c-time { justify-self: start; padding-left: 9.6em; }
+  table.dtt .c-shift, table.dtt .c-line, table.dtt .c-time { font-size: 13px; color: var(--muted); }
+  table.dtt .c-min { grid-area: min; align-self: center; text-align: right; font-size: 20px; }
+  table.dtt .c-min::after { content: ' min'; font-size: 12px; color: var(--muted); font-weight: 400; }
+  table.dtt .c-fault { grid-area: fault; margin-top: 6px; font-weight: 600; }
+  table.dtt .c-op { grid-area: op; font-size: 13px; }
+  table.dtt .c-op:not(:empty)::before { content: 'Operator: '; color: var(--muted); }
+  table.dtt .c-rem { grid-area: rem; font-size: 13px; }
+  table.dtt .c-act { grid-area: act; text-align: left; }
+  table.dtt .c-act:empty { display: none; }
+  table.dtt tr.dtoff { display: block; border-radius: 14px; padding: 10px 14px; margin-bottom: 10px; }
+  table.dtt tr.dtoff td { display: inline; border: 0; padding: 0 6px 0 0; }
+}
+@media (max-width: 700px) {
+  table.dtt tbody tr td { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+  table.dtt .c-act { text-align: right; padding-top: 6px; }
+  table.dtt .c-act .link { padding: 4px 6px; }
+}

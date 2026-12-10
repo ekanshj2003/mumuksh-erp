@@ -353,13 +353,13 @@ async function viewDtList() {
             if (!confirm(`Undo the shutdown of ${r.machine} ${r.shift} on ${dmy(r.stop_date)}?`)) return;
             try { await api('DELETE', '/api/downtime/shutdowns/' + r.id); toast('Shutdown removed'); load(); } catch (e) { toast(e.message, true); }
           } }, 'Undo') : ''))
-        : h('tr', {}, h('td', { class: 'nw' }, h('b', {}, dmy(r.stop_date))), h('td', {}, r.shift), h('td', { class: 'nw' }, r.machine),
-          h('td', { class: 'nw' }, `${r.start_time}–${r.end_time || '…'}`),
-          h('td', {}, r.fault_no ? `${r.fault_no} · ${r.fault_name || ''}` : h('i', { class: 'muted' }, 'not chosen'),
+        : h('tr', {}, h('td', { class: 'nw c-date' }, h('b', {}, dmy(r.stop_date))), h('td', { class: 'c-shift' }, r.shift), h('td', { class: 'nw c-line' }, r.machine),
+          h('td', { class: 'nw c-time' }, `${r.start_time}–${r.end_time || '…'}`),
+          h('td', { class: 'c-fault' }, r.fault_no ? `${r.fault_no} · ${r.fault_name || ''}` : h('i', { class: 'muted' }, 'not chosen'),
             r.check ? h('div', { class: 'flag' }, r.check) : null),
-          h('td', { class: 'num' }, r.status === 'running' ? h('span', { class: 'pill' }, 'running') : h('b', {}, r.minutes ?? 0)),
-          h('td', {}, r.operator), h('td', { class: 'muted' }, r.remarks, r.source === 'timer' ? ' · timer' : ''),
-          h('td', { class: 'num nw' }, (edit || del) && r.status !== 'running' ? [edit ? h('button', { class: 'link', onclick: () => dtEdit(r, editBox, load) }, 'Edit') : null, ' ',
+          h('td', { class: 'num c-min' }, r.status === 'running' ? h('span', { class: 'pill' }, 'running') : h('b', {}, r.minutes ?? 0)),
+          h('td', { class: 'c-op' }, r.operator), h('td', { class: 'muted c-rem' }, r.remarks, r.source === 'timer' ? ' · timer' : ''),
+          h('td', { class: 'num nw c-act' }, (edit || del) && r.status !== 'running' ? [edit ? h('button', { class: 'link', onclick: () => dtEdit(r, editBox, load) }, 'Edit') : null, ' ',
             del ? h('button', { class: 'link', style: 'color:var(--danger)', onclick: async () => {
               if (!confirm(`Delete this stop?\n${dmy(r.stop_date)} ${r.shift} · ${r.machine}\n${r.start_time}–${r.end_time} · ${r.fault_no} ${r.fault_name} · ${r.minutes} min`)) return;
               try { await api('DELETE', '/api/downtime/stops/' + r.id); toast('Stop deleted'); load(); } catch (e) { toast(e.message, true); }
@@ -367,9 +367,15 @@ async function viewDtList() {
   };
   [from, to, line, shift, prob].forEach(x => x.addEventListener('change', load));
   let qt; qs.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(load, 300); });
-  render(h('h1', {}, 'Downtime – entries'), h('p', { class: 'sub' }, canDo('downtime_edit') || canDo('downtime_delete') ? 'Fix a wrong entry here. Every change is recorded in the Activity log.' : 'Ask the admin or a supervisor to fix a wrong entry.'),
-    dtLamps(),
-    h('div', { class: 'card' }, h('div', { class: 'grid' }, h('label', { class: 'f' }, 'From', from), h('label', { class: 'f' }, 'To', to), h('label', { class: 'f' }, 'Line', line),
+  const fromRep = DT.listFrom && DT.listFrom.fresh ? DT.listFrom : null; if (DT.listFrom) DT.listFrom.fresh = false;
+  if (!fromRep && DT.listFrom) { // came to Entries the normal way: back to the filters used before the report jump
+    DT.listQ = DT.listFrom.prev.q; DT.faultFilter = DT.listFrom.prev.faults || []; DT.listFrom = null; return viewDtList(); }
+  render(fromRep ? h('div', { class: 'dtonly' }, h('span', {}, 'Entries for ', h('b', {}, fromRep.label), ' · from the report'),
+      h('button', { class: 'btn small ghost', onclick: () => history.back() }, '← Back to report')) : null,
+    fromRep ? null : h('h1', {}, 'Downtime – entries'), fromRep ? null : h('p', { class: 'sub' }, canDo('downtime_edit') || canDo('downtime_delete') ? 'Fix a wrong entry here. Every change is recorded in the Activity log.' : 'Ask the admin or a supervisor to fix a wrong entry.'),
+    fromRep ? null : dtLamps(),
+    // Coming from the report the filters are folded away, so the entries show first.
+    h(fromRep ? 'details' : 'div', { class: 'card' + (fromRep ? ' dtfold' : '') }, fromRep ? h('summary', {}, `Filters · ${dmy(from.value)} – ${to.value ? dmy(to.value) : 'today'}`) : null, h('div', { class: 'grid' }, h('label', { class: 'f' }, 'From', from), h('label', { class: 'f' }, 'To', to), h('label', { class: 'f' }, 'Line', line),
       h('label', { class: 'f' }, 'Shift', shift), h('label', { class: 'f' }, 'Search', qs)),
       h('label', { class: 'f', style: 'margin-top:12px' }, 'Faults – pick as many as you like', fc.el), chips,
       h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;margin-top:4px' },
@@ -479,6 +485,15 @@ async function viewDtReport(arg) {
         h('label', { class: 'f' }, 'Line', line), h('label', { class: 'f' }, 'Shift', shift), h('label', { class: 'f' }, 'Category', cat), h('div', { class: 'f' }, ' ', xls))), out);
   await load();
 }
+// From the report: open Entries filtered to these faults, with the report's dates, line and shift. Back returns to the report.
+function dtOpenFaults(nos, label) {
+  const R = DT.rq || {}; const [f, t] = R.range || [dtAddDays(today(), -6), ''];
+  const prev = DT.listFrom ? DT.listFrom.prev : { q: DT.listQ, faults: DT.faultFilter };
+  DT.listQ = { from: f, to: t, machine_id: R.machine_id || '', shift: R.shift || '', q: '', problems: false };
+  DT.faultFilter = nos.filter(Boolean); DT.listFrom = { label, fresh: true, prev };
+  location.hash = '#/dt-list'; window.scrollTo(0, 0);
+}
+const dtBarLink = (el, nos, label) => { if (!nos.filter(Boolean).length) return el; el.classList.add('click'); el.title = `See the ${label} entries`; el.onclick = () => dtOpenFaults(nos, label); return el; };
 const dtBar = (name, val, max, cls, text) => h('div', { class: 'dtbar' }, h('span', { class: 'nm', title: name }, name),
   h('div', { class: 'tr' }, h('div', { class: 'fl ' + cls, style: `width:${max ? (val / max * 100).toFixed(1) : 0}%` })), h('span', { class: 'v' }, text));
 function dtKpis(items) { return h('div', { class: 'dtkpis' }, items.map(([v, l, cls]) => h('div', { class: 'dtkpi ' + (cls || '') }, h('b', {}, v), h('span', {}, l)))); }
@@ -494,9 +509,9 @@ function dtReportView(d, inc) {
     dtCategoryCard(d),
     h('div', { class: 'dttwo' },
       h('div', { class: 'card' }, h('h2', {}, 'Faults losing the most time'), h('p', { class: 'muted', style: 'margin-top:-8px;font-size:12px' }, `Red = faults that together make 80% of downtime${inc ? '; amber = shutdowns' : ''}.`),
-        d.pareto.slice(0, 15).map(p => dtBar(p.no ? `${p.no} · ${p.name}` : p.name, p.minutes, pmax, p.shutdown ? 'sd' : (p.cum - p.pct < 0.8 ? 'hot' : ''), `${dtNum(p.minutes)} min · ${(p.cum * 100).toFixed(0)}%`))),
+        d.pareto.slice(0, 15).map(p => dtBarLink(dtBar(p.no ? `${p.no} · ${p.name}` : p.name, p.minutes, pmax, p.shutdown ? 'sd' : (p.cum - p.pct < 0.8 ? 'hot' : ''), `${dtNum(p.minutes)} min · ${(p.cum * 100).toFixed(0)}%`), [p.no], `${p.no} · ${p.name}`))),
       h('div', { class: 'card' }, h('h2', {}, 'Most repeated faults'), h('p', { class: 'muted', style: 'margin-top:-8px;font-size:12px' }, 'By number of stops.'),
-        d.byCount.slice(0, 15).map(p => dtBar(`${p.no} · ${p.name}`, p.times, cmax, '', `${p.times} times`)))),
+        d.byCount.slice(0, 15).map(p => dtBarLink(dtBar(`${p.no} · ${p.name}`, p.times, cmax, '', `${p.times} times`), [p.no], `${p.no} · ${p.name}`)))),
     h('div', { class: 'dttwo' },
       h('div', { class: 'card' }, h('h2', {}, 'By line and shift'), h('p', { class: 'muted', style: 'margin-top:-8px;font-size:12px' }, `A shift counts when it has at least one stop${inc ? ' or was shut down' : ' and wasn’t shut down'}.`),
         h('div', { class: 'tablewrap' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Line / shift', 'Shifts', 'Available min', 'Downtime min', '%'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
@@ -563,9 +578,12 @@ function dtCategoryCard(d) {
         dtBar(c.name, c.minutes, max, c.shutdown ? 'sd' : c.none ? 'none' : 'cat', `${dtNum(c.minutes)} min · ${dtPct(c.pct)} · ${c.times}×`)),
       isOpen ? h('div', { class: 'dtcatfaults' },
         h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Fault', 'Minutes', 'Times', '% of category', '% of total'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
-          h('tbody', {}, c.faults.map(f => h('tr', {}, h('td', {}, f.no ? `${f.no} · ${f.name}` : f.name), h('td', { class: 'num' }, dtNum(f.minutes)),
+          h('tbody', {}, c.faults.map(f => h('tr', f.no ? { class: 'click', title: `See the ${f.name} entries`, onclick: () => dtOpenFaults([f.no], `${f.no} · ${f.name}`) } : {},
+            h('td', { class: f.no ? 'lnk' : '' }, f.no ? `${f.no} · ${f.name}` : f.name), h('td', { class: 'num' }, dtNum(f.minutes)),
             h('td', { class: 'num' }, f.times), h('td', { class: 'num' }, dtPct(c.minutes ? f.minutes / c.minutes : 0)), h('td', { class: 'num' }, h('b', {}, dtPct(f.pct || 0))))))),
-        h('button', { class: 'link', type: 'button', style: 'margin-top:6px', onclick: () => DT.pickCat(c.name) }, `Show the whole report for ${c.name} only →`)) : null);
+        h('p', { class: 'muted', style: 'font-size:12px;margin:6px 0 0' }, 'Tap a fault to see its entries.'),
+        c.faults.some(f => f.no) ? h('button', { class: 'link', type: 'button', style: 'margin-top:6px;display:block', onclick: () => dtOpenFaults(c.faults.map(f => f.no), c.name) }, `See all ${c.times} ${c.name} entries →`) : null,
+        h('button', { class: 'link', type: 'button', style: 'margin-top:6px;display:block', onclick: () => DT.pickCat(c.name) }, `Show the whole report for ${c.name} only →`)) : null);
   }));
   draw();
   return h('div', { class: 'card' }, h('h2', {}, 'Downtime by category'),
