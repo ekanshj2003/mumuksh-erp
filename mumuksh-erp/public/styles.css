@@ -627,3 +627,31 @@ tr.dim td { opacity: .55; }
 .rsgrid .rsname small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 @media (max-width: 700px) { .rsgrid .rsname { min-width: 150px; } .rsgrid .rsname small { max-width: 120px; } }
 .dtonly { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--tint); border: 1px solid #b7d3d5; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
+
+/* Daily downtime chart */
+.dttwo { align-items: start; }
+.dtdchart { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 6px; margin-top: 6px; }
+.dtdaxis { display: flex; flex-direction: column; justify-content: space-between; height: 200px; font-size: 11px; color: var(--muted); text-align: right; transform: translateY(-6px); }
+.dtdplot { position: relative; height: 200px; border-bottom: 1px solid var(--text); }
+.dtdplot i.grid { position: absolute; left: 0; right: 0; border-top: 1px solid #EEF1F2; }
+.dtdplot i.avg { position: absolute; left: 0; right: 0; border-top: 2px dashed #E8A33D; z-index: 1; pointer-events: none; }
+.dtdbars { position: absolute; inset: 0; display: flex; align-items: stretch; gap: 3px; }
+.dtdb { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; background: none; border: 0; padding: 0; cursor: pointer; position: relative; font: inherit; color: inherit; }
+.dtdb .bar { width: 100%; background: #2B7A83; border-radius: 4px 4px 0 0; display: flex; flex-direction: column; justify-content: flex-start; overflow: hidden; transition: filter .1s; }
+.dtdb .bar i { display: block; background: #D69E2E; }
+.dtdb.hi .bar { background: #C2554D; }
+.dtdb:hover .bar { filter: brightness(1.1); }
+.dtdb.on .bar { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--navy); }
+.dtdb .v { font-size: 11px; font-weight: 700; margin-bottom: 3px; white-space: nowrap; }
+.dtdb.on .v { color: var(--navy); font-size: 12px; }
+.dtdb .d { position: absolute; top: 100%; margin-top: 5px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.dtdb.on .d { color: var(--navy); font-weight: 700; }
+.dtdayinfo { margin-top: 34px; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; padding: 12px 14px; background: var(--zebra); border-radius: 12px; }
+.dtdk b { display: block; font-family: "Red Hat Display", sans-serif; font-size: 18px; }
+.dtdk b.bad { color: var(--danger); }
+.dtdk span { font-size: 12px; color: var(--muted); }
+.dtdk.wide b { font-size: 14px; }
+@media (max-width: 700px) { .dtdb .v { font-size: 9px; } .dtdb .d { font-size: 10px; } }
+.dtdaxis { position: relative; display: block; transform: none; }
+.dtdaxis span { position: absolute; right: 0; transform: translateY(50%); line-height: 1; }
+.dtdb .v { background: rgba(255,255,255,.85); border-radius: 4px; padding: 0 3px; position: relative; z-index: 2; }

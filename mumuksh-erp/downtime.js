@@ -402,11 +402,14 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
 
     const daily = new Map();
     for (const r of sel) {
-      if (!daily.has(r.stop_date)) daily.set(r.stop_date, { date: r.stop_date, minutes: 0, shutdown_minutes: 0, keys: new Map() });
+      if (!daily.has(r.stop_date)) daily.set(r.stop_date, { date: r.stop_date, minutes: 0, shutdown_minutes: 0, stops: 0, keys: new Map(), faults: new Map() });
       const d = daily.get(r.stop_date); d.minutes += r.minutes; if (r.sd) d.shutdown_minutes += r.minutes; d.keys.set(keyOf(r), r.shift);
+      if (!r.sd) { d.stops++; const fk = r.fault_no ? `${r.fault_no} · ${r.fault_name}` : 'No fault'; d.faults.set(fk, (d.faults.get(fk) || 0) + r.minutes); }
     }
     const days = [...daily.values()].sort((a, b) => a.date.localeCompare(b.date))
-      .map(d => ({ date: d.date, minutes: d.minutes, shutdown_minutes: d.shutdown_minutes, shifts: d.keys.size, pct: d.minutes / (avail(d.keys) || 1) }));
+      .map(d => { const top = [...d.faults].sort((a, b) => b[1] - a[1])[0];
+        return { date: d.date, minutes: d.minutes, shutdown_minutes: d.shutdown_minutes, stops: d.stops, shifts: d.keys.size, pct: d.minutes / (avail(d.keys) || 1),
+          available: avail(d.keys), top_fault: top ? top[0] : '', top_minutes: top ? top[1] : 0 }; });
 
     const offs = allOffs.filter(z => (!f.machine_id || z.machine_id === f.machine_id) && (!f.shift || z.shift === f.shift))
       .map(z => ({ ...z, minutes: len(z.shift) }));

@@ -502,11 +502,48 @@ function dtReportView(d, inc) {
         h('div', { class: 'tablewrap' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Line / shift', 'Shifts', 'Available min', 'Downtime min', '%'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
           h('tbody', {}, d.lineShift.map(x => h('tr', { class: x.total ? 'dttot' : '' }, h('td', {}, x.name), h('td', { class: 'num' }, x.shifts), h('td', { class: 'num' }, dtNum(x.available)),
             h('td', { class: 'num' }, dtNum(x.minutes)), h('td', { class: 'num' }, dtPct(x.pct)))))))),
-      h('div', { class: 'card' }, h('h2', {}, 'Daily downtime %'), h('p', { class: 'muted', style: 'margin-top:-8px;font-size:12px' }, 'Hover or tap a bar to see the day.'),
-        h('div', { class: 'dtdaily' }, d.daily.map(x => { const hgt = x.pct / dmax * 100, sd = x.minutes ? hgt * x.shutdown_minutes / x.minutes : 0;
-          return h('div', { title: `${dmy(x.date)}: ${dtPct(x.pct)} · ${x.minutes} min` }, h('span', { class: 'sd', style: `height:${sd}%` }), h('span', { style: `height:${Math.max(hgt - sd, 1)}%` })); })),
-        d.daily.length ? h('div', { class: 'row muted', style: 'justify-content:space-between;font-size:12px;margin-top:4px' }, h('span', {}, dmy(d.daily[0].date)), h('span', {}, `Highest ${dtPct(dmax)}`), h('span', {}, dmy(d.daily[d.daily.length - 1].date))) : null)),
+      dtDailyCard(d, t)),
   ];
+}
+// Daily downtime %: value on every bar, date under it, average line; tap a bar for that day's details.
+function dtDailyCard(d, t) {
+  const days = d.daily;
+  const card = h('div', { class: 'card dtdailycard' }, h('h2', {}, 'Daily downtime %'));
+  if (!days.length) return card.append(h('p', { class: 'muted' }, 'No stops in these dates.')), card;
+  const top = Math.max(...days.map(x => x.pct), t.pct || 0, 0.01);
+  // Round axis: steps of 5, 10, 20 or 25 %.
+  const step = [0.05, 0.1, 0.2, 0.25].find(x => top / x <= 4) || 0.25;
+  const scale = Math.min(1, step * Math.ceil((top + 0.0001) / step + 0.15));
+  const ticks = []; for (let v = 0; v <= scale + 1e-9; v += step) ticks.push(v);
+  const twoMonths = days[0].date.slice(0, 7) !== days[days.length - 1].date.slice(0, 7);
+  const dayLbl = (dt) => twoMonths ? `${dt.slice(8)}/${dt.slice(5, 7)}` : dt.slice(8);
+  const many = days.length > 16, every = Math.ceil(days.length / 12);
+  const info = h('div', { class: 'dtdayinfo' });
+  let sel = days.reduce((a, b) => (b.pct > a.pct ? b : a));
+  const dow = (dt) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(dt + 'T00:00:00Z').getUTCDay()];
+  const showInfo = () => dtSet(info,
+    h('div', {}, h('b', {}, `${dow(sel.date)} ${dmy(sel.date)}`), h('div', { class: 'muted', style: 'font-size:12px' }, `${sel.shifts} shift${sel.shifts === 1 ? '' : 's'} worked`)),
+    h('div', { class: 'dtdk' }, h('b', { class: sel.pct > t.pct ? 'bad' : '' }, dtPct(sel.pct)), h('span', {}, 'downtime')),
+    h('div', { class: 'dtdk' }, h('b', {}, dtNum(sel.minutes)), h('span', {}, `min of ${dtNum(sel.available)}`)),
+    h('div', { class: 'dtdk' }, h('b', {}, sel.stops), h('span', {}, 'stops')),
+    sel.top_fault ? h('div', { class: 'dtdk wide' }, h('b', {}, sel.top_fault), h('span', {}, `top fault · ${dtNum(sel.top_minutes)} min`)) : null,
+    h('a', { class: 'btn small ghost', href: '#/dt-list', onclick: () => { DT.listQ = Object.assign(DT.listQ || { machine_id: '', shift: '', q: '', problems: false }, { from: sel.date, to: sel.date }); } }, 'See entries →'));
+  const bars = h('div', { class: 'dtdbars' });
+  const draw = () => dtSet(bars, ...days.map((x, i) => h('button', { type: 'button', class: 'dtdb' + (x === sel ? ' on' : '') + (x.pct > t.pct ? ' hi' : ''), title: `${dmy(x.date)} · ${dtPct(x.pct)}`,
+      onclick: () => { sel = x; draw(); showInfo(); } },
+    h('span', { class: 'v' + (many ? ' sm' : '') }, many && x !== sel ? '' : dtPct(x.pct).replace('.0%', '%')),
+    h('span', { class: 'bar', style: `height:${Math.max(x.pct / scale * 100, 1)}%` },
+      x.shutdown_minutes ? h('i', { style: `height:${x.shutdown_minutes / x.minutes * 100}%` }) : null),
+    h('span', { class: 'd' }, !many || i % every === 0 || x === sel ? dayLbl(x.date) + (many ? '' : ` ${dow(x.date)}`) : ''))));
+  draw(); showInfo();
+  const avgY = Math.min(t.pct / scale, 1) * 100;
+  card.append(h('p', { class: 'muted', style: 'margin-top:-8px;font-size:12px' }, `Tap a bar to see that day. Dashed line = average for these dates (${dtPct(t.pct)}); red bars are above it.`),
+    h('div', { class: 'dtdchart' },
+      h('div', { class: 'dtdaxis' }, ticks.map(v => h('span', { style: `bottom:${v / scale * 100}%` }, `${Math.round(v * 100)}%`))),
+      h('div', { class: 'dtdplot' }, ticks.map(v => h('i', { class: 'grid', style: `bottom:${v / scale * 100}%` })),
+        h('i', { class: 'avg', style: `bottom:${avgY}%` }), bars)),
+    info);
+  return card;
 }
 // Downtime grouped by the fault's category (set in Masters → Fault list). Tap a category to see its faults.
 function dtCategoryCard(d) {
