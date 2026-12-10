@@ -59,6 +59,7 @@ const canDo = (p) => !!(state.me && (state.me.is_super || (state.me.perms || [])
 const ROUTE_PERMS = {
   dt: ['downtime'], 'dt-list': ['downtime_view'], 'dt-report': ['downtime_reports'], 'dt-faults': ['fault_request', 'fault_approve'], 'dt-import': ['downtime_import'],
   slips: ['rm'], slip: ['rm'], move: ['rm'], new: ['plan'], issue: ['issue'], return: ['issue'], consumption: ['reports'],
+  roster: ['roster_view', 'roster'],
   masters: ['masters'], bom: ['bom'], materials: ['materials'], users: ['users'], activity: ['activity'], settings: ['settings'], password: ['__super'],
 };
 const canRoute = (k) => !ROUTE_PERMS[k] || ROUTE_PERMS[k].some(p => p === '__super' ? isAdmin() : canDo(p));
@@ -85,6 +86,7 @@ function renderNav() {
     downtime: [['dt', '+ New stop'], ['dt-list', 'Entries'], ['dt-report', 'Report'],
       ['dt-faults', canDo('fault_approve') ? 'Fault requests' : 'Request a fault'], ['dt-import', 'Import from Excel']],
     rm: [['new', '+ New order'], ['slips', 'Orders & slips'], ['consumption', 'Consumption']],
+    people: [['roster', 'Shift roster']],
     masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['users', 'Users & access'], ['activity', 'Activity'], ['settings', 'Settings']],
   };
   for (const k in links) links[k] = links[k].filter(l => canRoute(l[0]));
@@ -120,7 +122,7 @@ document.getElementById('scrim').addEventListener('click', () => document.body.c
 
 document.getElementById('logoutBtn').addEventListener('click', async () => {
   await api('POST', '/api/logout', {}).catch(() => {});
-  state.me = null; location.hash = '#/slips'; route();
+  state.me = null; location.hash = '#/'; route();
 });
 
 // ---------- router ----------
@@ -139,6 +141,8 @@ const MODULES = {
     text: 'Machine stops by line and shift, live timer, Pareto and downtime % reports.' },
   rm: { label: 'RM Issue', home: 'slips', routes: ['slips', 'new', 'slip', 'issue', 'return', 'move', 'consumption'], can: () => MODULES.rm.routes.some(canRoute),
     text: 'Production orders, raw-material issue and return slips, consumption and BOM reconciliation.' },
+  people: { label: 'People', home: 'roster', routes: ['roster'], can: () => canRoute('roster'),
+    text: 'Shift roster: who works which shift and line each day.' },
   masters: { label: 'Masters & admin', home: 'masters', routes: ['masters', 'bom', 'materials', 'users', 'activity', 'settings', 'password'], can: () => ['masters', 'bom', 'materials', 'users', 'activity', 'settings'].some(canRoute),
     text: 'Shared lists used by every module: lines, shifts, employees, faults, materials, BOM. Users and settings.' },
 };
@@ -154,8 +158,9 @@ const MOD_ICON = {
   rm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
   masters: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="2"/></svg>',
 };
+MOD_ICON.people = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.6c2.3.2 4 1.8 4.5 4.4"/></svg>';
 MOD_ICON.home = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>';
-const MOD_COLOR = { downtime: ['#C62828', '#FDECEC'], rm: ['#0E5A61', '#E7F1F1'], masters: ['#8A2BB5', '#F5ECFA'] };
+const MOD_COLOR = { downtime: ['#C62828', '#FDECEC'], rm: ['#0E5A61', '#E7F1F1'], people: ['#B26A00', '#FFF3DC'], masters: ['#8A2BB5', '#F5ECFA'] };
 async function viewHome() {
   const m = myModules();
   const hr = new Date().getHours();
@@ -232,6 +237,9 @@ async function route() {
   catch (e) { render(h('div', { class: 'card err' }, e.message)); }
 }
 window.addEventListener('hashchange', route);
+// The installed app (home-screen icon) always opens on the dashboard. Older installs had the RM Issue page as their start page.
+try { if ((matchMedia('(display-mode: standalone)').matches || navigator.standalone) && !sessionStorage.getItem('erp_started')) {
+  sessionStorage.setItem('erp_started', '1'); if (location.hash !== '#/') history.replaceState(null, '', '#/'); } } catch {}
 
 // ---------- login ----------
 function viewLogin() {
@@ -1458,12 +1466,18 @@ const empLineIds = (e) => { try { return JSON.parse(e.line_ids || '[]').map(Numb
 const empLinesText = (e, machines) => [Number(e.all_lines) ? 'All lines' : empLineIds(e).map(id => (machines.find(m => m.id === id) || {}).name).filter(Boolean).join(', '), e.work_area].filter(Boolean).join(' · ');
 const empOnLine = (e, machineId) => !!machineId && (Number(e.all_lines) === 1 || empLineIds(e).includes(Number(machineId)));
 // Operator dropdown: people usual on the chosen line first, then other production people, then everyone else.
-function operatorOptions(emps, machineId, lineName) {
+// roster: [{employee_id, machine_id}] of people rostered on this date and shift (optional).
+function operatorOptions(emps, machineId, lineName, roster) {
   const label = (e) => `${e.name}${e.plant_role && e.plant_role !== 'Operator' ? ' · ' + e.plant_role : ''}`;
   const prod = (e) => e.department ? /production/i.test(e.department) : /operator|in-?charge|supervisor/i.test(e.plant_role || '');
   const sorted = emps.slice().sort((a, b) => a.name.localeCompare(b.name));
-  const onLine = sorted.filter(e => empOnLine(e, machineId)), rest = sorted.filter(e => !empOnLine(e, machineId));
-  const groups = [[machineId ? `Usually on ${lineName || 'this line'}` : '', onLine], [onLine.length ? 'Other production' : 'Production', rest.filter(prod)], ['Everyone else', rest.filter(e => !prod(e))]];
+  const R = new Map((roster || []).map(r => [r.employee_id, r.machine_id]));
+  const rosHere = sorted.filter(e => R.has(e.id) && (!machineId || R.get(e.id) === Number(machineId) || R.get(e.id) == null));
+  const rosElse = sorted.filter(e => R.has(e.id) && !rosHere.includes(e));
+  const others = sorted.filter(e => !R.has(e.id));
+  const onLine = others.filter(e => empOnLine(e, machineId)), rest = others.filter(e => !empOnLine(e, machineId));
+  const groups = [[`On roster${lineName ? ' · ' + lineName : ''}`, rosHere], ['On roster · other lines', rosElse],
+    [machineId ? `Usually on ${lineName || 'this line'}` : '', onLine], [onLine.length || R.size ? 'Other production' : 'Production', rest.filter(prod)], ['Everyone else', rest.filter(e => !prod(e))]];
   const used = groups.filter(g => g[1].length);
   if (used.length < 2) return sorted.map(e => h('option', { value: e.id }, label(e)));
   return used.map(([t, list]) => h('optgroup', { label: t }, list.map(e => h('option', { value: e.id }, label(e)))));

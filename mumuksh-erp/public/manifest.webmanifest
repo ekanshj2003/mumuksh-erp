@@ -3,7 +3,7 @@
   "short_name": "Mumuksh ERP",
   "description": "ERP for MUMUKSH IMPEX LLP: shared masters, RM issue, downtime",
   "id": "/",
-  "start_url": "/#/slips",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

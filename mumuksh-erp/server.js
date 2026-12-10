@@ -37,6 +37,9 @@ const PERMISSIONS = [
     { label: 'Reopen locked / cancelled orders', edit: 'unlock' },
     { label: 'Delete orders permanently', delete: 'delete' },
   ] },
+  { module: 'People', rows: [
+    { label: 'Shift roster (who works which shift and line)', view: 'roster_view', edit: 'roster' },
+  ] },
   { module: 'Masters', rows: [
     { label: 'Lines, shifts, employees, fault list', edit: 'masters' },
     { label: 'Add operator names (quick add)', add: 'names' },
@@ -54,11 +57,11 @@ const ALL_PERMS = [...new Set(PERMISSIONS.flatMap(m => m.rows.flatMap(r => ['vie
 const DT_FULL = ['downtime_view', 'downtime', 'downtime_edit', 'downtime_delete', 'shutdown', 'shutdown_undo', 'downtime_reports', 'fault_request', 'names'];
 const ROLES = {
   admin: { label: 'Super Admin', perms: ALL_PERMS },
-  plant_manager: { label: 'Plant Manager', perms: ['rm', 'plan', 'cancel', 'see_required', 'reports', ...DT_FULL] },
+  plant_manager: { label: 'Plant Manager', perms: ['rm', 'plan', 'cancel', 'see_required', 'reports', ...DT_FULL, 'roster_view', 'roster'] },
   store_manager: { label: 'Store Manager', perms: ['rm', 'issue'] },
-  supervisor: { label: 'Supervisor', perms: DT_FULL },
-  operator: { label: 'Operator', perms: ['downtime_view', 'downtime', 'downtime_reports', 'fault_request'] },
-  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports'] },
+  supervisor: { label: 'Supervisor', perms: [...DT_FULL, 'roster_view', 'roster'] },
+  operator: { label: 'Operator', perms: ['downtime_view', 'downtime', 'downtime_reports', 'fault_request', 'roster_view'] },
+  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports', 'roster_view'] },
   custom: { label: 'Custom access', perms: [] },
 };
 const parseAccess = (txt) => { try { const a = JSON.parse(txt || '[]'); return Array.isArray(a) ? a.filter(p => ALL_PERMS.includes(p)) : []; } catch { return []; } };
@@ -151,6 +154,19 @@ async function main() {
     }
     await db.run('INSERT INTO users (username, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)',
       [username, 'Admin', bcrypt.hashSync(password, 10), 'admin', now()]);
+  }
+  // New permissions added to a template reach the people who are on that template (once per permission).
+  {
+    const done = new Set(String((await db.get("SELECT value FROM settings WHERE key = 'perms_rolled'") || {}).value || '').split(',').filter(Boolean));
+    const fresh = ['roster_view', 'roster'].filter(p => !done.has(p));
+    if (fresh.length) {
+      for (const u of await db.all('SELECT id, role, access FROM users WHERE is_super = 0 AND access IS NOT NULL')) {
+        const tpl = ROLES[u.role]; if (!tpl || u.role === 'custom') continue;
+        const have = parseAccess(u.access), add = fresh.filter(p => tpl.perms.includes(p) && !have.includes(p));
+        if (add.length) await db.run('UPDATE users SET access = ? WHERE id = ?', [JSON.stringify([...have, ...add].sort()), u.id]);
+      }
+      await db.run("INSERT INTO settings (key, value) VALUES ('perms_rolled', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [[...done, ...fresh].join(',')]);
+    }
   }
   // Employees: the single usual machine becomes the first of the usual lines.
   await db.run("UPDATE employees SET line_ids = '[' || machine_id || ']' WHERE machine_id IS NOT NULL AND line_ids = '[]' AND all_lines = 0");
@@ -1554,6 +1570,7 @@ async function main() {
   }));
 
   // ================= Module 2: Downtime Log (downtime.js) =================
+  require('./people').register(app, { db, auth, need, wrap, bad, log, str, isDate, now });
   require('./downtime').register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode: async (deptId) => nextCode(db, await prefixOf(db, deptId)) });
 
   // ================= One-time upgrades of older data =================

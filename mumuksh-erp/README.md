@@ -54,6 +54,15 @@ downtime % = downtime minutes ÷ (shifts worked × shift length).
 
 Operators and Supervisors see only the Downtime menu; RM Issue screens and data stay with RM roles.
 
+## People: shift roster
+
+**People → Shift roster** plans who works which shift and line, a week at a time (Mon–Sun).
+Each cell is Day or Night (with a line, or no line), Off or Leave. Tick several people to set the same shift on chosen days;
+**Copy last week**, or **Copy last week, swap Day ↔ Night** for weekly rotation; **Clear week**; **● Unsaved** until **Save**.
+A head count per day shows how many people are on each shift and line. **Day view** lists one day by shift and line
+(good on a phone or printed for the notice board). The Downtime Log and RM orders list rostered people first.
+Access: "People › Shift roster" view / edit in Users & access (Plant Manager and Supervisor templates can edit; Operator and Viewer can view).
+
 ## Employees and departments
 
 **Masters → Lines & people → Departments**: Production, Packaging, Quality … (also created automatically from a paste).

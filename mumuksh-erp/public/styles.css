@@ -584,3 +584,46 @@ dialog.dtdialog .card { max-height: 92vh; overflow: auto; }
 tr.dim td { opacity: .55; }
 .emplines .chk { flex-direction: row !important; white-space: nowrap; margin: 0; }
 .emplines .chk input { width: 16px; height: 16px; margin: 0; flex: none; }
+
+/* ---------- Shift roster ---------- */
+.rsbar { padding: 10px 14px; }
+.rsnav { gap: 8px; align-items: center; flex-wrap: wrap; }
+.rsnav input[type=date] { width: auto; padding: 6px 8px; }
+.rswrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 12px; margin-top: 10px; }
+.rsgrid { border-collapse: separate; border-spacing: 0; min-width: 980px; }
+.rsgrid thead th { position: sticky; top: 0; z-index: 2; background: var(--zebra); text-align: center; font-size: 12px; }
+.rsgrid thead th small { display: block; font-weight: 400; color: var(--muted); }
+.rsgrid thead th.today { color: var(--navy); box-shadow: inset 0 -3px 0 var(--navy); }
+.rsgrid .rsname { position: sticky; left: 0; z-index: 1; background: #fff; min-width: 190px; max-width: 220px; display: flex; gap: 8px; align-items: center; text-align: left; }
+.rsgrid thead .rsname { z-index: 3; background: var(--zebra); }
+.rsgrid .rsname b { display: block; font-size: 13px; }
+.rsgrid .rsname small { color: var(--muted); font-size: 11px; }
+.rsgrid td.rscell { padding: 4px; text-align: center; }
+.rsgrid td.rscell.changed { box-shadow: inset 0 0 0 2px #E8A33D; border-radius: 6px; }
+.rssel { width: 100%; min-width: 112px; font-size: 12px; padding: 6px 4px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.rscell > span { display: block; font-size: 12px; padding: 6px 4px; border-radius: 8px; }
+.rssel.s0, .rscell.s0 > span { background: #FFF6DD; border-color: #F0D48A; }
+.rssel.s1, .rscell.s1 > span { background: #E6E9FB; border-color: #B9C0EE; }
+.rssel.s2, .rscell.s2 > span { background: #E3F4EA; border-color: #A9D8BB; }
+.rssel.off, .rscell.off > span { background: #EEF1F2; color: var(--muted); }
+.rssel.leave, .rscell.leave > span { background: #FDECEC; color: var(--danger); border-color: #F1C0BA; }
+.rsbulk { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; padding: 10px 12px; background: var(--tint); border-radius: 10px; }
+.rsbulk select { width: auto; }
+.rsgroups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.rsgroup { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.rsgh { font-weight: 700; display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.rsp { padding: 4px 0; border-top: 1px solid #eef1f6; }
+.rsp small { color: var(--muted); margin-left: 6px; font-size: 12px; }
+.rscount td:first-child { white-space: nowrap; }
+@media print {
+  aside, .pagebar, .rsbar, .rsbulk, .tabs, .btn, button, input[type=search], select:not(.rssel) { display: none !important; }
+  .rswrap { max-height: none; overflow: visible; border: 0; }
+  .rssel { appearance: none; border: 0; }
+  main, .main { margin: 0 !important; padding: 0 !important; }
+}
+.rsgrid .rsname { display: table-cell; min-width: 210px; max-width: 240px; padding: 8px 10px; }
+.rsn { display: flex; gap: 10px; align-items: center; }
+.rsgrid input[type=checkbox], .rsbulk input[type=checkbox] { width: 16px !important; height: 16px !important; margin: 0; flex: none; accent-color: var(--navy); }
+.rsgrid .rsname small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+@media (max-width: 700px) { .rsgrid .rsname { min-width: 150px; } .rsgrid .rsname small { max-width: 120px; } }
+.dtonly { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--tint); border: 1px solid #b7d3d5; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }

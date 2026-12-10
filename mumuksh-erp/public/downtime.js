@@ -138,12 +138,15 @@ async function viewDt() {
     h('button', { type: 'button', class: String(v) === String(cur) ? 'on' : '', disabled, onclick: () => onPick(v) }, l)));
   const shiftLabel = (s) => { const st = dtHm(s.start_time), en = (st + s.length_min) % 1440; return `${s.name} ${s.start_time}–${dtPad(Math.floor(en / 60))}:${dtPad(en % 60)}`; };
 
-  const date = h('input', { type: 'date', value: F.date, disabled: timer, onchange: (e) => { F.date = e.target.value; } });
+  const date = h('input', { type: 'date', value: F.date, disabled: timer, onchange: (e) => { F.date = e.target.value; loadRoster(); } });
   const op = h('select', { onchange: (e) => { F.operator_id = e.target.value; dtStore.set('dt_op', e.target.value); } });
   // People usual on the chosen line come first.
-  const fillOps = () => dtSet(op, h('option', { value: '' }, M.employees.length ? '— Choose operator —' : '— No employees yet —'),
-    ...operatorOptions(M.employees, F.machine_id, F.machine_id ? dtLine(F.machine_id) : ''));
-  fillOps();
+  // People rostered on this date and shift come first (then people usual on the line).
+  let roster = [];
+  const fillOps = () => { const keep = op.value || String(F.operator_id || ''); dtSet(op, h('option', { value: '' }, M.employees.length ? '— Choose operator —' : '— No employees yet —'),
+    ...operatorOptions(M.employees, F.machine_id, F.machine_id ? dtLine(F.machine_id) : '', roster)); op.value = keep; };
+  const loadRoster = async () => { try { roster = await api('GET', `/api/roster/on?date=${F.date}&shift=${encodeURIComponent(F.shift)}`); } catch { roster = []; } fillOps(); };
+  fillOps(); loadRoster();
   op.value = String(F.operator_id || '');
   const addName = canDo('names') ? h('button', { class: 'btn small ghost', type: 'button', onclick: () => {
     const nm = h('input', { placeholder: 'Full name' }), err = h('div', { class: 'err' });
@@ -431,9 +434,13 @@ function dtRange(p) {
   if (p === 'lastm') { const a = new Date(n.getFullYear(), n.getMonth() - 1, 1), b = new Date(n.getFullYear(), n.getMonth(), 0); const f = (d) => `${d.getFullYear()}-${dtPad(d.getMonth() + 1)}-${dtPad(d.getDate())}`; return [f(a), f(b)]; }
   return ['', ''];
 }
-async function viewDtReport() {
+// The chosen category is part of the address (#/dt-report/Mechanical), so the phone's back swipe returns to all categories.
+const dtCatHref = (c) => '#/dt-report' + (c ? '/' + encodeURIComponent(c) : '');
+async function viewDtReport(arg) {
   const M = await dtLoadMasters();
   const R0 = DT.rq || (DT.rq = { range: dtRange('month'), machine_id: '', shift: '', category: '', inc: dtStore.get('dt_inc') === '1' });
+  let picked = ''; try { picked = arg ? decodeURIComponent(arg) : ''; } catch { picked = ''; }
+  R0.category = picked;
   const from = h('input', { type: 'date', value: R0.range[0] }), to = h('input', { type: 'date', value: R0.range[1] });
   const line = h('select', {}, h('option', { value: '' }, 'All lines'), M.machines.map(m => h('option', { value: m.id }, m.name))); line.value = String(R0.machine_id);
   const shift = h('select', {}, h('option', { value: '' }, 'All shifts'), M.shifts.map(s => h('option', { value: s.name }, s.name))); shift.value = R0.shift;
@@ -443,7 +450,7 @@ async function viewDtReport() {
     dtSet(cat, h('option', { value: '' }, 'All categories'), ...list.map(c => h('option', { value: c }, c)), h('option', { value: 'Not categorised' }, 'Not categorised'),
       inc.checked ? h('option', { value: 'Whole-shift shutdown' }, 'Whole-shift shutdown') : null);
     cat.value = keep; if (cat.value !== keep) { cat.value = ''; } };
-  DT.pickCat = (c) => { R0.category = c; cat.value = c; load(); };
+  DT.pickCat = (c) => { location.hash = dtCatHref(c); window.scrollTo(0, 0); };
   const presets = h('div', { class: 'row', style: 'gap:6px' });
   const views = h('div', { class: 'tabs' });
   const out = h('div', {});
@@ -456,12 +463,14 @@ async function viewDtReport() {
     incWrap.hidden = DT.reportView !== 'dt';
     const d = await api('GET', '/api/downtime/report?' + params());
     fillCats(d.categories || []);
-    dtSet(out, ...(DT.reportView === 'sd' ? dtShutdownView(d) : dtReportView(d, inc.checked)));
+    const only = R0.category && DT.reportView !== 'sd' ? h('div', { class: 'dtonly' }, h('span', {}, 'Showing ', h('b', {}, R0.category), ' only'),
+      h('a', { class: 'btn small ghost', href: dtCatHref('') }, '← All categories')) : null;
+    dtSet(out, only, ...(DT.reportView === 'sd' ? dtShutdownView(d) : dtReportView(d, inc.checked)));
   };
   const incWrap = h('label', { class: 'dtswitch' }, inc, h('span', {}, 'Include whole-shift shutdowns'));
   [from, to].forEach(x => x.addEventListener('change', () => { DT.preset = ''; load(); }));
   [line, shift].forEach(x => x.addEventListener('change', load));
-  cat.addEventListener('change', () => { R0.category = cat.value; load(); });
+  cat.addEventListener('change', () => DT.pickCat(cat.value));
   inc.addEventListener('change', () => { dtStore.set('dt_inc', inc.checked ? '1' : ''); load(); });
   xls.addEventListener('click', () => dtExcel(params(), { from: from.value, to: to.value, line: line.value ? dtLine(Number(line.value)) : 'All lines', shift: shift.value || 'All shifts', category: R0.category || 'All categories' }, xls));
   render(h('h1', {}, 'Downtime – report'), h('p', { class: 'sub' }, 'Where machine time is lost, by category, fault, line, shift and day.'),
@@ -516,9 +525,9 @@ function dtCategoryCard(d) {
         h('span', { class: 'chev' }, isOpen ? '▾' : '▸'),
         dtBar(c.name, c.minutes, max, c.shutdown ? 'sd' : c.none ? 'none' : 'cat', `${dtNum(c.minutes)} min · ${dtPct(c.pct)} · ${c.times}×`)),
       isOpen ? h('div', { class: 'dtcatfaults' },
-        h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Fault', 'Minutes', 'Times', '% of category'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
+        h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Fault', 'Minutes', 'Times', '% of category', '% of total'].map((x, i) => h('th', { class: i ? 'num' : '' }, x)))),
           h('tbody', {}, c.faults.map(f => h('tr', {}, h('td', {}, f.no ? `${f.no} · ${f.name}` : f.name), h('td', { class: 'num' }, dtNum(f.minutes)),
-            h('td', { class: 'num' }, f.times), h('td', { class: 'num' }, dtPct(c.minutes ? f.minutes / c.minutes : 0)))))),
+            h('td', { class: 'num' }, f.times), h('td', { class: 'num' }, dtPct(c.minutes ? f.minutes / c.minutes : 0)), h('td', { class: 'num' }, h('b', {}, dtPct(f.pct || 0))))))),
         h('button', { class: 'link', type: 'button', style: 'margin-top:6px', onclick: () => DT.pickCat(c.name) }, `Show the whole report for ${c.name} only →`)) : null);
   }));
   draw();
@@ -559,9 +568,9 @@ async function dtExcel(params, info, btn) {
       ['Shifts counted', X.totals.shifts, I.totals.shifts], ['Available (min)', X.totals.available, I.totals.available],
       ['Downtime %', p1(X.totals.pct), p1(I.totals.pct)], ['Shifts shut down', '', R.shutdowns.length]].concat(info.category ? [[], ['Category', info.category]] : []), [20, 22, 22]);
     const catRows = [['Category', 'Minutes Lost', 'No. of Times', '% of Downtime']].concat(R.byCategory.map(c => [c.name, c.minutes, c.times, p1(c.pct)]));
-    catRows.push([], ['Category', 'Fault No', 'Fault Name', 'Minutes Lost', 'No. of Times', '% of Category']);
-    R.byCategory.forEach(c => c.faults.forEach(f => catRows.push([c.name, f.no || '', f.name, f.minutes, f.times, p1(c.minutes ? f.minutes / c.minutes : 0)])));
-    add('By Category', catRows, [26, 12, 32, 12, 12, 13]);
+    catRows.push([], ['Category', 'Fault No', 'Fault Name', 'Minutes Lost', 'No. of Times', '% of Category', '% of Total Downtime']);
+    R.byCategory.forEach(c => c.faults.forEach(f => catRows.push([c.name, f.no || '', f.name, f.minutes, f.times, p1(c.minutes ? f.minutes / c.minutes : 0), p1(f.pct || 0)])));
+    add('By Category', catRows, [26, 12, 32, 12, 12, 13, 16]);
     const log = L.stops.slice().sort((a, b) => a.stop_date.localeCompare(b.stop_date) || a.machine.localeCompare(b.machine) || a.shift.localeCompare(b.shift) || a.id - b.id);
     add('Downtime Log', [['Date', 'Shift', 'Line', 'Fault No', 'Fault Name', 'Start Time', 'End Time', 'Downtime (min)', 'Operator', 'Remarks', 'Data Check']]
       .concat(log.map(r => [dmy(r.stop_date), r.shift, r.machine, r.fault_no || '', r.fault_name || '', r.start_time, r.end_time || '', r.minutes ?? '', r.operator, r.remarks, r.check || 'OK'])),
