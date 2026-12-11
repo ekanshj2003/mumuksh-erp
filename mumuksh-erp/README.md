@@ -8,9 +8,6 @@ One app and one database for the whole business, built module by module. Every m
 | Shared masters: machines / lines, shifts, employees, fault list (Admin → **Lines & people**), materials, products, BOM | Done |
 | Module 1: RM Issue — production orders, issue / return slips, consumption, reconciliation | Done (below) |
 | Module 2: Downtime Log — stops per line and shift, Pareto, downtime % | Done (below) |
-| Module 3: Purchase & Inventory — indent, PO, supplier PI, GRN, QC, roll-wise RM stock, purchase register | Done (below) |
-| Module 4: Production — A / B / bulk / C / scrap per line and shift, sorting & packing | Done (below) |
-| Module 5: Finished Goods — FG stock by godown, dispatch, transfer, opening stock | Done (below) |
 
 ### Shared masters
 
@@ -89,76 +86,6 @@ Each fault in **Masters → Lines & people → Fault list** has a category (Cutt
 The Downtime report shows **Downtime by category** (minutes, share, number of stops; tap a category to see its faults),
 a **Category** filter that narrows the whole report, and a **By Category** sheet in the Excel download.
 Faults without a category show as "Not categorised"; shutdowns, when included, show as "Whole-shift shutdown".
-
-## Module 3: Purchase & Inventory
-
-Menu **Purchase & Inventory**: Indents · Purchase orders · Inward (GRN) · QC · RM stock · Purchase register · Transfers & adjustments · Suppliers & setup.
-
-**The flow**
-
-1. **Indent** (IND-0001) — who needs which material, how much and by when (Normal / Urgent). The approver can lower quantities, approve or reject with a reason.
-2. **Purchase order** (PUR-0001) — made from approved indents (or directly): supplier, rate, GST %, delivery date, terms. Save as draft or send to the supplier; print the PO.
-   More than the approved indent quantity needs a reason. Production orders keep their own PO- numbers; purchase orders use PUR-.
-3. **Supplier PI** — on the PO, write the supplier's PI number, date and amount, then **Accept PI** (status: PI accepted) or **PI not OK** with what is wrong.
-4. **GRN** (GRN-0001) — material received against the PO: invoice / challan, vehicle, where it is kept. Each material has its **lot details** once (lot no., mfg date,
-   GSM, width, quality …) and one row per **roll / bag / box** (roll no., weight, length …). Rows can be pasted from the supplier's packing list in Excel.
-   Every row gets its own **stock code** (RM26-00001) and a printable label with a barcode. The details of the last receipt of the same material are filled in to save typing.
-   Without a PO, a reason is required. More than 10 % above the PO's pending quantity needs a reason.
-5. **QC** — each roll is **Accepted** (can be issued), **Rejected** (goes out of stock, back to the supplier) or **On hold**. Attach the **COA copy** (PDF or photo, under 5 MB) and tick
-   "COA received and checked". QC can be changed until the roll is used.
-6. **RM stock** — accepted stock per material (with what is still in QC and the minimum stock), and the list of rolls with lot, supplier, age, location and balance.
-   Each roll has a **ledger**: received, issued to which production order, returned, moved, adjusted.
-7. **Issue and return** — on the RM Issue slips, the **📦 Pick** button next to Roll / Lot lists the accepted rolls of that material; tick them and the quantity.
-   The slip then holds e.g. `RM26-00012:250, RM26-00013:300` and the stock of those rolls goes down. A return slip's **📦 Rolls** lists the rolls this order took, and the
-   balance goes back onto the same roll. Editing or cancelling a slip corrects the stock. Text that is not a stock code is kept as before (not from stock), until
-   **Setup → Settings → Issue only from stock** is switched on.
-8. **Purchase register** — everything received in a date range, by category, with that category's own columns; **roll to roll** or **combined** (one row per lot,
-   with accepted / rejected quantity and amount). **Excel** or **Print / PDF**.
-9. **Transfers** (TRF-) move rolls between stores; part of a lot (e.g. 10 of 40 SAP bags) becomes a new stock code at the new place.
-   **Adjustments** (ADJ-) after a physical count: write the counted quantity and the reason; without "approve adjustments" access it waits for approval.
-10. **Opening stock** (OPN-) — what is already in the godown when you start, roll by roll or pasted from Excel. No QC.
-
-**RM categories and their fields** (Setup → RM categories & fields). Every material belongs to a category; the category decides what is written at the GRN.
-Supplier, lot no., roll / bag / box no., quantity and COA are always asked. Starting categories (from the notebook pages):
-
-| Category | Counted as | Lot details | Each roll / bag / box |
-| --- | --- | --- | --- |
-| Non Woven (also PPF, ADL Non Woven, S-Cut Side Tape Non Woven, Frontal Tape) | Roll | Uses (SKU), kind (Spunbond / SAT-ADL / PPF), quality, type (SS / SSS / SMS / SSMMS), HO / HI / Laminated, GSM, width, Plain / Design / Bubble, supplier's product name, our product name, mfg date | Length |
-| PE Back Sheet | Roll | Uses (SKU), breathable, colour, GSM, width, supplier's product name, our product name, mfg date | Length |
-| Pulp | Roll | Producer, grade, brand, GSM, width, mfg and expiry date | Length, gross weight, ADMT weight |
-| SAP | Bag | Producer, brand, grade | (bag no., weight; many bags can be one row with a count) |
-| Spandex | Box | Producer, brand, Dtex, grade | Length, weight per spool, no. of spools |
-| Glue | Box | Producer, brand, grade, type (Construction / Elastic / Wetness indicator), mfg and expiry date | Pkt per box, weight per pkt |
-| Hook, Magic Tape, PP Tape | Roll | Producer, supplier's product name, our product name, width, colour | Length |
-| Packing material | Bundle | Size, print / brand | |
-
-The admin can rename fields, change choices, add or remove fields and categories at any time. Old receipts keep what was written.
-Existing materials were put into a category from their name; check them under Setup → Materials (also the minimum stock per material).
-
-## Module 4: Production
-
-- **Production entry** (PRD-0001) — one line and shift: optionally the production order (fills product, line, shift; shows planned vs made so far),
-  **A grade** and **B grade** packed per Brand / SKU in cartons, packets and loose pieces, **Bulk** pieces (not yet packed), **C grade** kg and **Scrap** kg.
-  Packed goods, bulk, C grade and scrap go into finished-goods stock at the chosen godown at once.
-- **Sorting & packing** (SRT-0001) — bulk pieces taken, and what came out: A / B packed, C grade kg, scrap kg. Packed can't be more than taken; the difference is shown.
-- **Report** — by product, line, and date + shift: A, B, bulk, C, scrap, sorted A / B, A % on the line, bulk left to sort. Excel.
-- Cancelling an entry (with reason) takes its goods out of stock again, if they are still there.
-
-## Module 5: Finished Goods
-
-- **Pack sizes** — pcs per packet and packets per carton (and colour / variant) for every Brand / SKU. Brand / SKU names are still added in the BOM master.
-- **FG stock** — tabs A grade · B grade · Bulk · C grade · Scrap. A and B in the Godown No. 14 format: category, product, brand, colour, pcs / pkt, pkt / ctn, size,
-  cartons, loose packets, loose pieces, total pieces, with product and category totals. All godowns together or each godown separately. Excel (one sheet per grade) and print.
-  Click a SKU for its ledger.
-- **Dispatch** (DSP-) with party, invoice and vehicle (prints a delivery challan), **Transfer** between godowns (FTR-), **Opening stock** (FOP-), **Adjustment** (FAD-, reason required).
-  Stock can never go below zero.
-- Locations / godowns are kept in Purchase & Inventory → Suppliers & setup → Locations (raw material, finished goods or both). Starting list: RM Store, Production floor, FG Store, Godown No. 14.
-
-## Access for the new modules
-
-New rows in **Users & access**: Purchase & Inventory, Production, Finished Goods. New templates: **Purchase Manager**, **QC Inspector**, **FG Store**.
-Existing templates got: Plant Manager — indents, view POs / GRN / stock, production entries and report, FG view; Store Manager — indents, GRN, stock, opening stock
-and transfers; Supervisor — production entries and sorting; Viewer — view everything new. Adjust per person as needed.
 
 ## Users & access (per person)
 
@@ -345,9 +272,6 @@ Admin → **Settings** → **Download backup** saves the whole database (BOMs, s
 | `public/app.js` | The screens (slips, BOM master, users, settings) |
 | `public/print.html` | Printable production order |
 | `public/print-move.html` | Printable issue slip / return slip |
-| `inventory.js`, `public/inventory.js` | Purchase & Inventory (server, screens) |
-| `production.js`, `public/production.js` | Production and Finished Goods (server, screens) |
-| `public/print-inv.html` | Printable PO, indent, GRN, roll labels, delivery challan, production report |
 | `public/logo.png` | Company logo printed on the slip |
 | `public/manifest.webmanifest`, `public/sw.js`, `public/icons/` | What makes it installable as an app |
 | `data/app.db` | Local database file when running without `DATABASE_URL` (not in Git) |

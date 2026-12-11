@@ -97,91 +97,6 @@ const SCHEMA = (pg) => {
       id ${id}, name TEXT NOT NULL, remarks TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
       fault_no INTEGER, requested_by INTEGER NOT NULL, requested_at TEXT NOT NULL,
       decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '')`,
-    // ===== Module 3: Purchase & Inventory (raw and packing material) =====
-    `CREATE TABLE IF NOT EXISTS inv_locations (
-      id ${id}, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'rm', sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1)`,
-    `CREATE TABLE IF NOT EXISTS suppliers (
-      id ${id}, name TEXT NOT NULL UNIQUE, gstin TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
-      email TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
-    // A category (Non Woven, PE Back Sheet, Pulp …) says which details are written for every lot and every roll / bag / box.
-    `CREATE TABLE IF NOT EXISTS rm_categories (
-      id ${id}, name TEXT NOT NULL UNIQUE, pkg_name TEXT NOT NULL DEFAULT 'Roll', fields TEXT NOT NULL DEFAULT '[]',
-      show_mfg INTEGER NOT NULL DEFAULT 1, show_exp INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1)`,
-    `CREATE TABLE IF NOT EXISTS indents (
-      id ${id}, doc_no TEXT NOT NULL UNIQUE, doc_date TEXT NOT NULL, needed_by TEXT, department TEXT NOT NULL DEFAULT '',
-      requested_by TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'Normal', remarks TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending', created_by INTEGER, created_at TEXT NOT NULL,
-      decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '')`,
-    `CREATE TABLE IF NOT EXISTS indent_lines (
-      id ${id}, indent_id INTEGER NOT NULL REFERENCES indents(id) ON DELETE CASCADE, material_id INTEGER NOT NULL REFERENCES materials(id),
-      qty ${real} NOT NULL, approved_qty ${real}, unit TEXT NOT NULL DEFAULT 'kg', spec TEXT NOT NULL DEFAULT '', remarks TEXT NOT NULL DEFAULT '')`,
-    `CREATE TABLE IF NOT EXISTS purchase_orders (
-      id ${id}, doc_no TEXT NOT NULL UNIQUE, doc_date TEXT NOT NULL, supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
-      delivery_date TEXT, payment_terms TEXT NOT NULL DEFAULT '', delivery_terms TEXT NOT NULL DEFAULT '', remarks TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'draft', issued_at TEXT, issued_by INTEGER,
-      pi_no TEXT NOT NULL DEFAULT '', pi_date TEXT, pi_amount ${real}, pi_remarks TEXT NOT NULL DEFAULT '', pi_status TEXT NOT NULL DEFAULT '',
-      pi_by INTEGER, pi_at TEXT, created_by INTEGER, created_at TEXT NOT NULL,
-      cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT, closed_at TEXT, close_reason TEXT)`,
-    `CREATE TABLE IF NOT EXISTS po_lines (
-      id ${id}, po_id INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE, indent_line_id INTEGER,
-      material_id INTEGER NOT NULL REFERENCES materials(id), qty ${real} NOT NULL, unit TEXT NOT NULL DEFAULT 'kg',
-      rate ${real}, gst_pct ${real}, spec TEXT NOT NULL DEFAULT '', remarks TEXT NOT NULL DEFAULT '')`,
-    // GRN = material received (kind 'grn'), or opening stock entered once (kind 'opening', no QC).
-    `CREATE TABLE IF NOT EXISTS grns (
-      id ${id}, doc_no TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'grn', doc_date TEXT NOT NULL, supplier_id INTEGER REFERENCES suppliers(id),
-      po_id INTEGER REFERENCES purchase_orders(id), invoice_no TEXT NOT NULL DEFAULT '', invoice_date TEXT, vehicle_no TEXT NOT NULL DEFAULT '',
-      transporter TEXT NOT NULL DEFAULT '', location_id INTEGER, remarks TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'qc_pending',
-      created_by INTEGER, created_at TEXT NOT NULL, qc_by INTEGER, qc_at TEXT, qc_remarks TEXT NOT NULL DEFAULT '',
-      cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
-    `CREATE TABLE IF NOT EXISTS grn_lines (
-      id ${id}, grn_id INTEGER NOT NULL REFERENCES grns(id) ON DELETE CASCADE, po_line_id INTEGER, material_id INTEGER NOT NULL REFERENCES materials(id),
-      unit TEXT NOT NULL DEFAULT 'kg', lot_no TEXT NOT NULL DEFAULT '', mfg_date TEXT, exp_date TEXT, attrs TEXT NOT NULL DEFAULT '{}',
-      rate ${real}, coa_file_id INTEGER, coa_ok INTEGER NOT NULL DEFAULT 0, remarks TEXT NOT NULL DEFAULT '')`,
-    // One row per roll / bag / box (or a group of bags entered together). Its balance is the sum of rm_ledger.
-    `CREATE TABLE IF NOT EXISTS stock_items (
-      id ${id}, code TEXT NOT NULL UNIQUE, parent_id INTEGER, material_id INTEGER NOT NULL REFERENCES materials(id),
-      grn_id INTEGER, grn_line_id INTEGER, supplier_id INTEGER, location_id INTEGER, pkg_no TEXT NOT NULL DEFAULT '',
-      pkg_count ${real} NOT NULL DEFAULT 1, qty_in ${real} NOT NULL DEFAULT 0, attrs TEXT NOT NULL DEFAULT '{}',
-      qc_status TEXT NOT NULL DEFAULT 'pending', qc_note TEXT NOT NULL DEFAULT '', qc_by INTEGER, qc_at TEXT, created_at TEXT NOT NULL)`,
-    `CREATE TABLE IF NOT EXISTS rm_ledger (
-      id ${id}, stock_item_id INTEGER NOT NULL REFERENCES stock_items(id), qty ${real} NOT NULL, ref_type TEXT NOT NULL, ref_id INTEGER,
-      ref_no TEXT NOT NULL DEFAULT '', doc_date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL)`,
-    `CREATE TABLE IF NOT EXISTS stock_docs (
-      id ${id}, doc_no TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, doc_date TEXT NOT NULL, from_location_id INTEGER, to_location_id INTEGER,
-      reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'done', created_by INTEGER, created_at TEXT NOT NULL,
-      decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '')`,
-    `CREATE TABLE IF NOT EXISTS stock_doc_lines (
-      id ${id}, doc_id INTEGER NOT NULL REFERENCES stock_docs(id) ON DELETE CASCADE, stock_item_id INTEGER NOT NULL,
-      qty ${real} NOT NULL, new_item_id INTEGER, remarks TEXT NOT NULL DEFAULT '')`,
-    `CREATE TABLE IF NOT EXISTS inv_files (
-      id ${id}, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL)`,
-    // ===== Module 4: Production and Module 5: Finished goods =====
-    // kind 'production' (from a line) or 'sorting' (bulk sorted and packed). Lines: grade A / B (packed, pcs),
-    // BULK (pcs, packed later), C and SCRAP (kg); BULK_IN on a sorting entry is the bulk taken.
-    `CREATE TABLE IF NOT EXISTS prod_entries (
-      id ${id}, doc_no TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'production', doc_date TEXT NOT NULL, shift TEXT NOT NULL DEFAULT '',
-      machine_id INTEGER, order_id INTEGER, product_id INTEGER NOT NULL REFERENCES products(id), operator TEXT NOT NULL DEFAULT '',
-      location_id INTEGER, remarks TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL,
-      cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
-    `CREATE TABLE IF NOT EXISTS prod_lines (
-      id ${id}, entry_id INTEGER NOT NULL REFERENCES prod_entries(id) ON DELETE CASCADE, grade TEXT NOT NULL, sku_id INTEGER, product_id INTEGER,
-      ctn ${real} NOT NULL DEFAULT 0, pkt ${real} NOT NULL DEFAULT 0, pcs ${real} NOT NULL DEFAULT 0, qty ${real} NOT NULL DEFAULT 0)`,
-    `CREATE TABLE IF NOT EXISTS fg_docs (
-      id ${id}, doc_no TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, doc_date TEXT NOT NULL, from_location_id INTEGER, to_location_id INTEGER,
-      party TEXT NOT NULL DEFAULT '', invoice_no TEXT NOT NULL DEFAULT '', vehicle_no TEXT NOT NULL DEFAULT '', remarks TEXT NOT NULL DEFAULT '',
-      created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
-    `CREATE TABLE IF NOT EXISTS fg_doc_lines (
-      id ${id}, doc_id INTEGER NOT NULL REFERENCES fg_docs(id) ON DELETE CASCADE, grade TEXT NOT NULL, sku_id INTEGER, product_id INTEGER,
-      ctn ${real} NOT NULL DEFAULT 0, pkt ${real} NOT NULL DEFAULT 0, pcs ${real} NOT NULL DEFAULT 0, qty ${real} NOT NULL DEFAULT 0, remarks TEXT NOT NULL DEFAULT '')`,
-    // Finished-goods stock: A / B / BULK in pieces, C / SCRAP in kg, per location.
-    `CREATE TABLE IF NOT EXISTS fg_ledger (
-      id ${id}, grade TEXT NOT NULL, sku_id INTEGER, product_id INTEGER, location_id INTEGER NOT NULL, qty ${real} NOT NULL,
-      ref_type TEXT NOT NULL, ref_id INTEGER, ref_no TEXT NOT NULL DEFAULT '', doc_date TEXT NOT NULL, created_at TEXT NOT NULL)`,
-    `CREATE INDEX IF NOT EXISTS rml_item ON rm_ledger(stock_item_id)`,
-    `CREATE INDEX IF NOT EXISTS rml_ref ON rm_ledger(ref_type, ref_id)`,
-    `CREATE INDEX IF NOT EXISTS si_mat ON stock_items(material_id)`,
-    `CREATE INDEX IF NOT EXISTS fgl_ref ON fg_ledger(ref_type, ref_id)`,
-    `CREATE INDEX IF NOT EXISTS fgl_key ON fg_ledger(grade, product_id, sku_id, location_id)`,
     `CREATE INDEX IF NOT EXISTS dt_date ON downtime_stops(stop_date)`,
     `CREATE INDEX IF NOT EXISTS dt_machine ON downtime_stops(machine_id, stop_date)`,
     `CREATE INDEX IF NOT EXISTS move_edits ON movement_edits(movement_id)`,
@@ -223,31 +138,20 @@ const MIGRATIONS = (pg) => [
   `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}all_lines INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}work_area TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE employees ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}left_on TEXT`,
+  // Downtime: why the machine stopped and what was done about it.
+  `ALTER TABLE downtime_stops ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}root_cause TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE downtime_stops ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}action_taken TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE departments ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}code_prefix TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}access TEXT`,
-  // Inventory: each material belongs to an RM category and can have a minimum stock.
-  `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}category_id INTEGER`,
-  `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}min_stock ${pg ? 'DOUBLE PRECISION' : 'REAL'}`,
-  // Issue / return slip lines: which stock roll they came from (filled by the inventory module).
-  `ALTER TABLE movement_lines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}stock_note TEXT NOT NULL DEFAULT ''`,
-  // Finished goods: pack size of each Brand / SKU.
-  `ALTER TABLE skus ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pcs_per_pkt INTEGER`,
-  `ALTER TABLE skus ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pkt_per_ctn INTEGER`,
-  `ALTER TABLE skus ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}colour TEXT NOT NULL DEFAULT ''`,
 ];
 // Roles: the first version had admin/staff only.
 const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff'`];
 
 const TABLES = ['settings', 'users', 'materials', 'products', 'bom_lines', 'machines', 'shifts', 'departments', 'employees', 'shift_roster', 'faults', 'skus',
-  'slips', 'slip_lines', 'movements', 'movement_lines', 'movement_edits', 'downtime_stops', 'shift_shutdowns', 'fault_requests', 'audit_log',
-  'inv_locations', 'suppliers', 'rm_categories', 'indents', 'indent_lines', 'purchase_orders', 'po_lines', 'grns', 'grn_lines', 'stock_items',
-  'rm_ledger', 'stock_docs', 'stock_doc_lines', 'inv_files', 'prod_entries', 'prod_lines', 'fg_docs', 'fg_doc_lines', 'fg_ledger'];
+  'slips', 'slip_lines', 'movements', 'movement_lines', 'movement_edits', 'downtime_stops', 'shift_shutdowns', 'fault_requests', 'audit_log'];
 
 // Postgres returns COUNT/BIGINT as strings — turn numeric-looking id/count fields into numbers.
-const NUMERIC_KEYS = new Set(['n', 'm', 'used', 'stops', 'employee_id', 'machine_id', 'department_id', 'all_lines', 'people', 'bom_count', 'expires_at', 'id', 'line_count', 'order_id', 'order_line_id', 'movement_id', 'edit_count',
-  'material_id', 'supplier_id', 'location_id', 'category_id', 'stock_item_id', 'grn_id', 'grn_line_id', 'po_id', 'po_line_id', 'indent_id',
-  'indent_line_id', 'parent_id', 'sku_id', 'product_id', 'entry_id', 'doc_id', 'from_location_id', 'to_location_id', 'item_count', 'line_count2',
-  'pending_items', 'ref_id', 'coa_file_id', 'pcs_per_pkt', 'pkt_per_ctn', 'new_item_id', 'cnt']);
+const NUMERIC_KEYS = new Set(['n', 'm', 'used', 'stops', 'employee_id', 'machine_id', 'department_id', 'all_lines', 'people', 'bom_count', 'expires_at', 'id', 'line_count', 'order_id', 'order_line_id', 'movement_id', 'edit_count']);
 function fixRow(r) {
   if (!r) return r;
   for (const k of Object.keys(r)) if (NUMERIC_KEYS.has(k) && typeof r[k] === 'string') r[k] = Number(r[k]);

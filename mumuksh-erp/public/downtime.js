@@ -96,16 +96,18 @@ function dtModal(...kids) {
 function dtFinish(r) {
   const fc = faultCombo(DT.masters.faults, { value: r.fault_no });
   const rem = h('input', { value: r.remarks || '', placeholder: 'What happened' });
+  const rc = h('input', { value: r.root_cause || '', placeholder: 'Why did it stop?' }), ac = h('input', { value: r.action_taken || '', placeholder: 'What was done to fix it?' });
   const err = h('div', { class: 'err' });
   const mins = Math.max(0, Math.round((Date.now() - Date.parse(r.started_at)) / 60000));
   const d = dtModal(h('h2', {}, `${r.machine} running again`), h('p', { class: 'muted' }, `Stopped at ${r.start_time} · ${mins} min so far`),
-    h('label', { class: 'f' }, 'Fault', fc.el), h('label', { class: 'f', style: 'margin-top:10px' }, 'Remarks', rem), err,
+    h('label', { class: 'f' }, 'Fault', fc.el), h('label', { class: 'f', style: 'margin-top:10px' }, 'Remarks', rem),
+    h('label', { class: 'f', style: 'margin-top:10px' }, 'Root cause', rc), h('label', { class: 'f', style: 'margin-top:10px' }, 'Action taken', ac), err,
     h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' },
       h('button', { class: 'btn ghost', onclick: () => d.close() }, 'Cancel'),
       h('button', { class: 'btn', onclick: async () => {
         err.textContent = '';
         if (!fc.get()) { err.textContent = 'Choose the fault first.'; return; }
-        try { const x = await api('POST', `/api/downtime/timer/${r.id}/stop`, { fault_no: fc.get(), remarks: rem.value }); toast(`Saved · ${x.minutes} min`); d.close(); await dtRefreshRunning(); if (location.hash.startsWith('#/dt-list')) route(); }
+        try { const x = await api('POST', `/api/downtime/timer/${r.id}/stop`, { fault_no: fc.get(), remarks: rem.value, root_cause: rc.value, action_taken: ac.value }); toast(`Saved · ${x.minutes} min`); d.close(); await dtRefreshRunning(); if (location.hash.startsWith('#/dt-list')) route(); }
         catch (e) { err.textContent = e.message; }
       } }, 'Save stop')));
 }
@@ -198,13 +200,16 @@ async function viewDt() {
       };
       st.addEventListener('blur', fix); en.addEventListener('blur', fix);
       const rm = h('input', { value: r.r, placeholder: 'What happened', oninput: (e) => { r.r = e.target.value; } });
+      const rc = h('input', { value: r.rc || '', placeholder: 'Why did it stop? (optional)', oninput: (e) => { r.rc = e.target.value; } });
+      const ac = h('input', { value: r.ac || '', placeholder: 'What was done to fix it? (optional)', oninput: (e) => { r.ac = e.target.value; } });
       setTimeout(upd);
       return h('div', { class: 'dtstop' },
         h('div', { class: 'row', style: 'justify-content:space-between' }, h('span', { class: 'dtnum' }, i + 1),
           F.rows.length > 1 ? h('button', { class: 'link', type: 'button', style: 'color:var(--danger)', onclick: () => { F.rows.splice(i, 1); drawRows(); } }, 'Remove') : null),
         h('label', { class: 'f' }, 'Fault', fc.el),
         h('div', { class: 'dtg3' }, h('label', { class: 'f' }, 'Start', st), h('label', { class: 'f' }, 'End', en), h('div', { class: 'f' }, 'Minutes', mins)),
-        h('label', { class: 'f', style: 'margin-top:8px' }, 'Remarks', rm), warn);
+        h('label', { class: 'f', style: 'margin-top:8px' }, 'Remarks', rm),
+        h('div', { class: 'dtg2' }, h('label', { class: 'f' }, 'Root cause', rc), h('label', { class: 'f' }, 'Action taken', ac)), warn);
     }));
     updTotal();
   };
@@ -244,7 +249,7 @@ async function viewDt() {
 
   const send = async (force) => {
     dtSet(err, );
-    const filled = F.rows.filter(r => r.f || r.s || r.e || r.r);
+    const filled = F.rows.filter(r => r.f || r.s || r.e || r.r || r.rc || r.ac);
     if (!date.value) { dtSet(err, h('div', { class: 'err' }, 'Choose the date.')); return; }
     if (!op.value) { dtSet(err, h('div', { class: 'err' }, 'Choose the operator.')); return; }
     if (!filled.length) { dtSet(err, h('div', { class: 'err' }, 'Add at least one stop.')); return; }
@@ -254,7 +259,7 @@ async function viewDt() {
     try {
       const r = await fetch('/api/downtime/stops', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stop_date: date.value, shift: F.shift, machine_id: F.machine_id, operator_id: op.value, force,
-          stops: filled.map(x => ({ fault_no: x.f, start_time: x.s, end_time: x.e, remarks: x.r })) }) });
+          stops: filled.map(x => ({ fault_no: x.f, start_time: x.s, end_time: x.e, remarks: x.r, root_cause: x.rc || '', action_taken: x.ac || '' })) }) });
       const data = await r.json().catch(() => ({}));
       if (r.status === 409) {
         dtSet(err, h('div', { class: 'warnbox' }, h('b', {}, 'Please check before saving:'), h('ul', {}, data.warnings.map(w => h('li', {}, w))),
@@ -282,7 +287,7 @@ async function viewDt() {
 const dtFmt = (m) => `${dtPad(Math.floor(m / 60) % 24)}:${dtPad(m % 60)}`;
 function dt12Start(t, sh) {
   if (!t || !sh) return t;
-  const st = dtHm(sh.start_time), inShift = (m) => { const o = (m - st + 1440) % 1440; return o <= sh.length_min || o >= 1410; };
+  const st = dtHm(sh.start_time), inShift = (m) => { const o = (m - st + 1440) % 1440; return o < sh.length_min || o >= 1410; };
   const m = dtHm(t); if (inShift(m)) return t;
   const m2 = (m + 720) % 1440; return inShift(m2) ? dtFmt(m2) : t;
 }
@@ -307,7 +312,8 @@ function dtRowWarn(r, i, F, sh) {
   if (m > 360) return 'Over 6 hours – please check the times.';
   const off = (t) => ((dtHm(t) - dtHm(sh.start_time)) % 1440 + 1440) % 1440;
   const o = off(r.s);
-  if (o > sh.length_min && o < 1410) return `${r.s} is outside the ${sh.name} shift – use 24-hour time (8:40 PM = 20:40).`;
+  if (o >= sh.length_min && o < 1410) return `${r.s} is outside the ${sh.name} shift – use 24-hour time (8:40 PM = 20:40).`;
+  if (o >= 1410) return `${r.s} is before the ${sh.name} shift starts (${sh.start_time}) – does it belong to the previous shift?`;
   const other = F.rows.find((x, j) => j !== i && x.s && x.e && off(x.s) < o + m && o < off(x.s) + dtDiff(x.s, x.e));
   if (other) return `Overlaps stop ${F.rows.indexOf(other) + 1} (${other.s}–${other.e}) – possible double entry.`;
   return '';
@@ -321,7 +327,7 @@ async function viewDtList() {
   const from = h('input', { type: 'date', value: q0.from }), to = h('input', { type: 'date', value: q0.to });
   const line = h('select', {}, h('option', { value: '' }, 'All lines'), M.machines.map(m => h('option', { value: m.id }, m.name))); line.value = String(q0.machine_id);
   const shift = h('select', {}, h('option', { value: '' }, 'All shifts'), M.shifts.map(s => h('option', { value: s.name }, s.name))); shift.value = q0.shift;
-  const qs = h('input', { value: q0.q, placeholder: 'Remarks / operator' });
+  const qs = h('input', { value: q0.q, placeholder: 'Remarks, root cause, action, operator' });
   const prob = h('input', { type: 'checkbox' }); prob.checked = q0.problems;
   const chips = h('div', { class: 'row', style: 'gap:6px;margin-top:8px' });
   const fc = faultCombo(M.faults, { multi: true, placeholder: 'Type a fault number or name to add it', exclude: () => DT.faultFilter,
@@ -345,10 +351,10 @@ async function viewDtList() {
     if (!all.length) { dtSet(out, h('div', { class: 'card muted' }, prob.checked ? 'No problems found for this filter.' : 'No entries for this filter.')); return; }
     const edit = canDo('downtime_edit'), del = canDo('downtime_delete'), undo = canDo('shutdown_undo');
     dtSet(out, h('div', { class: 'tablewrap' }, h('table', { class: 't dtt' },
-      h('thead', {}, h('tr', {}, ['Date', 'Shift', 'Line', 'Time', 'Fault', 'Min', 'Operator', 'Remarks', ''].map((x, i) => h('th', { class: i === 5 ? 'num' : '' }, x)))),
+      h('thead', {}, h('tr', {}, ['Date', 'Shift', 'Line', 'Time', 'Fault', 'Min', 'Operator', 'Remarks', 'Root cause', 'Action taken', ''].map((x, i) => h('th', { class: i === 5 ? 'num' : '' }, x)))),
       h('tbody', {}, all.map(r => r.kind === 'off'
         ? h('tr', { class: 'dtoff' }, h('td', { class: 'nw' }, dmy(r.stop_date)), h('td', {}, r.shift), h('td', {}, r.machine), h('td', {}, 'whole shift'),
-          h('td', {}, h('b', {}, 'Shift shut down')), h('td', { class: 'num' }, '—'), h('td', {}, ''), h('td', {}, r.reason),
+          h('td', {}, h('b', {}, 'Shift shut down')), h('td', { class: 'num' }, '—'), h('td', {}, ''), h('td', {}, r.reason), h('td', {}, ''), h('td', {}, ''),
           h('td', { class: 'num' }, undo ? h('button', { class: 'link', onclick: async () => {
             if (!confirm(`Undo the shutdown of ${r.machine} ${r.shift} on ${dmy(r.stop_date)}?`)) return;
             try { await api('DELETE', '/api/downtime/shutdowns/' + r.id); toast('Shutdown removed'); load(); } catch (e) { toast(e.message, true); }
@@ -359,6 +365,7 @@ async function viewDtList() {
             r.check ? h('div', { class: 'flag' }, r.check) : null),
           h('td', { class: 'num c-min' }, r.status === 'running' ? h('span', { class: 'pill' }, 'running') : h('b', {}, r.minutes ?? 0)),
           h('td', { class: 'c-op' }, r.operator), h('td', { class: 'muted c-rem' }, r.remarks, r.source === 'timer' ? ' · timer' : ''),
+          h('td', { class: 'c-rc' }, r.root_cause || ''), h('td', { class: 'c-ac' }, r.action_taken || ''),
           h('td', { class: 'num nw c-act' }, (edit || del) && r.status !== 'running' ? [edit ? h('button', { class: 'link', onclick: () => dtEdit(r, editBox, load) }, 'Edit') : null, ' ',
             del ? h('button', { class: 'link', style: 'color:var(--danger)', onclick: async () => {
               if (!confirm(`Delete this stop?\n${dmy(r.stop_date)} ${r.shift} · ${r.machine}\n${r.start_time}–${r.end_time} · ${r.fault_no} ${r.fault_name} · ${r.minutes} min`)) return;
@@ -380,7 +387,9 @@ async function viewDtList() {
       h('label', { class: 'f', style: 'margin-top:12px' }, 'Faults – pick as many as you like', fc.el), chips,
       h('div', { class: 'row', style: 'justify-content:space-between;align-items:center;margin-top:4px' },
         h('label', { class: 'dtcheck' }, prob, h('span', {}, 'Show only entries with problems')),
-        canDo('downtime_edit') ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => dtFix12Bulk({ from: from.value, to: to.value, machine_id: line.value, shift: shift.value }, load) }, 'Fix 12-hour times') : null)),
+        h('div', { class: 'row', style: 'gap:8px' },
+          canDo('downtime_edit') ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => dtFix12Bulk({ from: from.value, to: to.value, machine_id: line.value, shift: shift.value }, load) }, 'Fix 12-hour times') : null,
+          canDo('downtime_delete') ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => dtDupClean({ from: from.value, to: to.value, machine_id: line.value, shift: shift.value }, load) }, 'Remove double entries') : null))),
     editBox, sum, out);
   await load();
 }
@@ -411,6 +420,7 @@ function dtEdit(r, box, reload) {
   const fc = faultCombo(M.faults, { value: r.fault_no });
   const st = h('input', { type: 'time', value: r.start_time }), en = h('input', { type: 'time', value: r.end_time || '' });
   const rm = h('input', { value: r.remarks || '' });
+  const rc = h('input', { value: r.root_cause || '', placeholder: 'Why did it stop?' }), ac = h('input', { value: r.action_taken || '', placeholder: 'What was done to fix it?' });
   const err = h('div', { class: 'err' });
   const note = h('div', {});
   const fixEdit = () => {
@@ -421,10 +431,11 @@ function dtEdit(r, box, reload) {
   dtSet(box, h('div', { class: 'card', style: 'border:2px solid var(--navy)' }, h('h2', {}, `Edit stop #${r.id}`),
     h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Date', date), h('label', { class: 'f' }, 'Shift', shift), h('label', { class: 'f' }, 'Line', line),
       h('label', { class: 'f' }, 'Operator', op), h('label', { class: 'f' }, 'Start', st), h('label', { class: 'f' }, 'End', en)),
-    note, h('label', { class: 'f', style: 'margin-top:10px' }, 'Fault', fc.el), h('label', { class: 'f', style: 'margin-top:10px' }, 'Remarks', rm), err,
+    note, h('label', { class: 'f', style: 'margin-top:10px' }, 'Fault', fc.el), h('label', { class: 'f', style: 'margin-top:10px' }, 'Remarks', rm),
+    h('div', { class: 'dtg2' }, h('label', { class: 'f' }, 'Root cause', rc), h('label', { class: 'f' }, 'Action taken', ac)), err,
     h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: async () => {
       err.textContent = '';
-      const body = { stop_date: date.value, shift: shift.value, machine_id: line.value, fault_no: fc.get(), start_time: st.value, end_time: en.value, remarks: rm.value };
+      const body = { stop_date: date.value, shift: shift.value, machine_id: line.value, fault_no: fc.get(), start_time: st.value, end_time: en.value, remarks: rm.value, root_cause: rc.value, action_taken: ac.value };
       if (op.value) body.operator_id = op.value;
       try { await api('PUT', '/api/downtime/stops/' + r.id, body); toast('Saved'); dtSet(box, ); reload(); } catch (e) { err.textContent = e.message; }
     } }, 'Save changes'), h('button', { class: 'btn ghost', onclick: () => dtSet(box, ) }, 'Close'))));
@@ -627,9 +638,10 @@ async function dtExcel(params, info, btn) {
     R.byCategory.forEach(c => c.faults.forEach(f => catRows.push([c.name, f.no || '', f.name, f.minutes, f.times, p1(c.minutes ? f.minutes / c.minutes : 0), p1(f.pct || 0)])));
     add('By Category', catRows, [26, 12, 32, 12, 12, 13, 16]);
     const log = L.stops.slice().sort((a, b) => a.stop_date.localeCompare(b.stop_date) || a.machine.localeCompare(b.machine) || a.shift.localeCompare(b.shift) || a.id - b.id);
-    add('Downtime Log', [['Date', 'Shift', 'Line', 'Fault No', 'Fault Name', 'Start Time', 'End Time', 'Downtime (min)', 'Operator', 'Remarks', 'Data Check']]
-      .concat(log.map(r => [dmy(r.stop_date), r.shift, r.machine, r.fault_no || '', r.fault_name || '', r.start_time, r.end_time || '', r.minutes ?? '', r.operator, r.remarks, r.check || 'OK'])),
-    [11, 7, 10, 8, 30, 9, 9, 10, 14, 40, 40]);
+    add('Downtime Log', [['Date', 'Shift', 'Line', 'Fault No', 'Fault Name', 'Start Time', 'End Time', 'Downtime (min)', 'Operator', 'Remarks', 'Root Cause', 'Action Taken', 'Data Check']]
+      .concat(log.map(r => [dmy(r.stop_date), r.shift, r.machine, r.fault_no || '', r.fault_name || '', r.start_time, r.end_time || '', r.minutes ?? '', r.operator, r.remarks,
+        r.root_cause || '', r.action_taken || '', r.check || 'OK'])),
+    [11, 7, 10, 8, 30, 9, 9, 10, 14, 40, 40, 40, 40]);
     add('Pareto', [['Rank', 'Fault No', 'Fault Name', 'Category', 'Minutes Lost', 'No. of Times', '% of Downtime', 'Cumulative %']]
       .concat(R.pareto.map((p, i) => [i + 1, p.no || '', p.name, p.category, p.minutes, p.times, p1(p.pct), p1(p.cum)])), [6, 8, 36, 22, 12, 12, 13, 13]);
     add('Most Repeated', [['Rank', 'Fault No', 'Fault Name', 'No. of Times', 'Minutes Lost']].concat(R.byCount.map((p, i) => [i + 1, p.no, p.name, p.times, p.minutes])), [6, 8, 32, 12, 12]);
@@ -670,13 +682,14 @@ function dtParseWorkbook(wb) {
   if (fl) out.faultText = fl.filter(r => /^\d+$/.test(String(r[0]).trim()) && String(r[1]).trim()).map(r => [r[0], r[1], r[2]].map(c => String(c ?? '').trim()).join('\t')).join('\n');
   const log = rowsOf('Downtime Log');
   if (!log) throw new Error('This file has no “Downtime Log” sheet.');
-  const c = cols(log, { date: ['date'], shift: ['shift'], line: ['line'], fault: ['fault no'], start: ['start'], end: ['end'], op: ['operator'], rem: ['remarks'] });
+  const c = cols(log, { date: ['date'], shift: ['shift'], line: ['line'], fault: ['fault no'], start: ['start'], end: ['end'], op: ['operator'], rem: ['remarks'], rc: ['root cause', 'root-cause', 'rootcause', 'cause'], ac: ['action'] });
   if (!c || c.ix.fault < 0 || c.ix.start < 0) throw new Error('Could not find the columns Date, Shift, Line, Fault No, Start Time, End Time.');
   const raw = [];
   log.slice(c.hi + 1).forEach((r, i) => {
     const date = dtCellDate(r[c.ix.date]); if (!date) return;
     raw.push({ row: c.hi + i + 2, date, shift: String(r[c.ix.shift]).trim(), line: String(r[c.ix.line]).trim(), fault_no: Number(r[c.ix.fault]) || '',
-      start: dtCellTime(r[c.ix.start]), end: dtCellTime(r[c.ix.end]), operator: c.ix.op >= 0 ? String(r[c.ix.op]).trim() : '', remarks: c.ix.rem >= 0 ? String(r[c.ix.rem]).trim() : '' });
+      start: dtCellTime(r[c.ix.start]), end: dtCellTime(r[c.ix.end]), operator: c.ix.op >= 0 ? String(r[c.ix.op]).trim() : '', remarks: c.ix.rem >= 0 ? String(r[c.ix.rem]).trim() : '',
+      root_cause: c.ix.rc >= 0 ? String(r[c.ix.rc] ?? '').trim() : '', action_taken: c.ix.ac >= 0 ? String(r[c.ix.ac] ?? '').trim() : '' });
   });
   // In the original Excel a holiday / maintenance day is a 00:00–00:00 row (fault 41 Maintenance or 42 Machine stop)
   // with no other stop in that shift: it becomes a whole-shift shutdown.
@@ -700,43 +713,85 @@ function dtParseWorkbook(wb) {
 async function viewDtImport() {
   const file = h('input', { type: 'file', accept: '.xlsx,.xls' });
   const info = h('div', {}), result = h('div', {});
-  let data = null;
+  let data = null, P = null;
+  const faultList = () => (data.faultText || '').split('\n').map(l => l.split('\t')).filter(c => Number(c[0]) > 0).map(c => ({ no: Number(c[0]), name: c[1] || '' }));
   file.addEventListener('change', async () => {
-    dtSet(info, h('p', { class: 'muted' }, 'Reading…')); dtSet(result, ); data = null;
+    dtSet(info, h('p', { class: 'muted' }, 'Reading and checking against the app…')); dtSet(result); data = null; P = null;
     try {
       await dtLoadXLSX();
       const wb = XLSX.read(await file.files[0].arrayBuffer(), { type: 'array' });
       data = dtParseWorkbook(wb);
-      const lines = [...new Set(data.stops.map(x => x.line))], dates = data.stops.map(x => x.date).sort();
-      dtSet(info, h('div', { class: 'card' }, h('h2', {}, 'Found in this file'),
-        h('ul', {}, h('li', {}, h('b', {}, data.stops.length), ` stops, ${dmy(dates[0])} to ${dmy(dates[dates.length - 1])}`),
-          h('li', {}, h('b', {}, data.shutdowns.length), ' whole-shift shutdowns'),
-          h('li', {}, 'Lines: ', lines.join(', '), ' — each must match a machine name or code in Lines & people'),
-          data.faultText ? h('li', {}, h('b', {}, data.faultText.split('\n').length), ' faults in the Fault List sheet (new numbers are added to the fault list first)') : null),
-        h('button', { class: 'btn', onclick: run }, 'Import now')));
+      if (!data.stops.length) throw new Error('No downtime rows found in this file.');
+      P = await api('POST', '/api/admin/downtime/import', { stops: data.stops, shutdowns: data.shutdowns, fault_list: faultList(), preview: true });
+      drawPreview();
     } catch (e) { dtSet(info, h('div', { class: 'card err' }, e.message)); }
   });
-  const run = async () => {
+  function drawPreview() {
+    const dates = data.stops.map(x => x.date).sort();
+    const rm = P.extra.map(x => ({ x, b: h('input', { type: 'checkbox', checked: x.remove }) }));
+    const nRm = () => rm.filter(z => z.b.checked).length;
+    const go = h('button', { class: 'btn', onclick: () => run(rm.filter(z => z.b.checked).map(z => z.x.id)) });
+    const label = () => { go.textContent = `Import: add ${P.add}, update ${P.update.length}${nRm() ? `, remove ${nRm()}` : ''}`; };
+    rm.forEach(z => z.b.addEventListener('change', label)); label();
+    const nothing = !P.add && !P.update.length && !P.extra.length;
+    const stat = (n, t, cls) => h('div', { class: 'dtkpi ' + (cls || '') }, h('b', {}, dtNum(n)), h('span', {}, t));
+    dtSet(info, h('div', { class: 'card' }, h('h2', {}, 'Checked against the app'),
+      h('p', { class: 'muted', style: 'margin-top:-8px' }, `${data.stops.length} rows, ${dmy(dates[0])} to ${dmy(dates[dates.length - 1])}. Every row was compared with the stops already in the app for the same date, line and shift.`),
+      h('div', { class: 'dtkpis' }, stat(P.add, 'new stops to add', 'good'), stat(P.same, 'already in the app – skipped'), stat(P.update.length, 'in the app with other details – updated'),
+        stat(P.extra.length, 'in the app but not in this Excel', P.extra.length ? 'warn' : '')),
+      P.fixed ? h('p', { class: 'infobox' }, `${P.fixed} rows had 12-hour times (e.g. Night 08:40) – they are saved in 24-hour time (20:40).`) : null,
+      P.dupInFile ? h('p', { class: 'infobox' }, `${P.dupInFile} rows appear twice in the Excel itself – entered once.`) : null,
+      P.update.length ? h('details', { class: 'dtfold' }, h('summary', {}, `Updated (${P.update.length})`),
+        h('div', { class: 'tablewrap' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Date', 'Line · shift', 'Time', 'Fault', 'What changes'].map(x => h('th', {}, x)))),
+          h('tbody', {}, P.update.map(u => h('tr', {}, h('td', { class: 'nw' }, dmy(u.date)), h('td', { class: 'nw' }, `${u.machine} · ${u.shift}`), h('td', { class: 'nw' }, u.time), h('td', {}, u.fault), h('td', { class: 'muted' }, u.why))))))) : null,
+      P.extra.length ? h('div', { style: 'margin-top:14px' }, h('h3', {}, `In the app but not in this Excel (${P.extra.length})`),
+        h('p', { class: 'muted', style: 'font-size:13px' }, 'Ticked = an old copy (same time as a stop in the Excel, or from an earlier Excel import) – it will be removed so nothing is counted twice. Unticked = typed into the app and not clashing with the Excel – kept unless you tick it.'),
+        h('div', { class: 'tablewrap' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['Remove', 'Date', 'Line · shift', 'Time', 'Min', 'Fault', 'Same time as in Excel'].map(x => h('th', {}, x)))),
+          h('tbody', {}, rm.map(({ x, b }) => h('tr', {}, h('td', {}, b), h('td', { class: 'nw' }, dmy(x.date)), h('td', { class: 'nw' }, `${x.machine} · ${x.shift}`), h('td', { class: 'nw' }, x.time),
+            h('td', { class: 'num' }, x.minutes ?? ''), h('td', {}, x.fault), h('td', { class: 'muted' }, x.overlaps || '—'))))))) : null,
+      P.error_count ? h('div', { class: 'err', style: 'margin-top:12px' }, `${P.error_count} rows can’t be imported:`, h('ul', {}, P.errors.slice(0, 30).map(e => h('li', {}, e)))) : null,
+      h('div', { class: 'row', style: 'margin-top:14px;gap:10px;align-items:center' }, nothing ? h('b', {}, 'Everything in this Excel is already in the app. Nothing to import.') : go)));
+  }
+  const run = async (removeIds) => {
     dtSet(result, h('p', { class: 'muted' }, 'Importing…'));
     try {
       let f = null;
       if (data.faultText) f = await api('POST', '/api/admin/faults/bulk', { text: data.faultText });
-      const tot = { added: 0, shutdowns: 0, skipped: 0, errors: [], error_count: 0 };
-      for (let i = 0; i < Math.max(data.stops.length, data.shutdowns.length); i += 500) {
-        const r = await api('POST', '/api/admin/downtime/import', { stops: data.stops.slice(i, i + 500), shutdowns: data.shutdowns.slice(i, i + 500) });
-        tot.added += r.added; tot.shutdowns += r.shutdowns; tot.skipped += r.skipped; tot.error_count += r.error_count; tot.errors.push(...r.errors);
-      }
+      const r = await api('POST', '/api/admin/downtime/import', { stops: data.stops, shutdowns: data.shutdowns, remove_ids: removeIds });
+      dtSet(info);
       dtSet(result, h('div', { class: 'card' }, h('h2', {}, 'Import finished'),
-        h('ul', {}, f ? h('li', {}, `${f.added} faults added to the fault list`) : null, h('li', {}, h('b', {}, tot.added), ' stops added'),
-          h('li', {}, h('b', {}, tot.shutdowns), ' shutdowns added'), tot.skipped ? h('li', {}, `${tot.skipped} already in the log (skipped)`) : null,
-          tot.error_count ? h('li', { class: 'err' }, `${tot.error_count} rows not imported:`, h('ul', {}, tot.errors.slice(0, 30).map(e => h('li', {}, e)))) : null),
+        h('ul', {}, f && f.added ? h('li', {}, `${f.added} faults added to the fault list`) : null,
+          h('li', {}, h('b', {}, r.added), ' stops added'), h('li', {}, h('b', {}, r.updated), ' stops updated'),
+          h('li', {}, h('b', {}, r.same), ' already in the app (skipped)'), r.removed ? h('li', {}, h('b', {}, r.removed), ' old copies removed') : null,
+          h('li', {}, h('b', {}, r.shutdowns), ' shutdowns added'),
+          r.error_count ? h('li', { class: 'err' }, `${r.error_count} rows not imported:`, h('ul', {}, r.errors.slice(0, 30).map(e => h('li', {}, e)))) : null),
+        h('p', { class: 'muted', style: 'font-size:12px' }, 'Everything is recorded in the Activity log.'),
         h('a', { class: 'btn', href: '#/dt-report' }, 'Open the report')));
     } catch (e) { dtSet(result, h('div', { class: 'card err' }, e.message)); }
   };
   render(h('h1', {}, 'Downtime – import from Excel'),
-    h('p', { class: 'sub' }, 'Load the Downtime Excel (Downtime_Fault_Analysis…xlsx) or the Excel downloaded from the old Downtime Log page. Importing the same file twice adds nothing.'),
-    lockNote('Admin only. Set up the lines (machine names or codes such as “Line 1”), shifts and employees first.'),
+    h('p', { class: 'sub' }, 'Load the Downtime Excel. Every row is checked against the stops already in the app first: nothing is entered twice, corrected rows update the app, and you see everything before it is saved.'),
+    lockNote('Set up the lines (machine names or codes such as “Line 1”), shifts and employees first.'),
     h('div', { class: 'card' }, h('label', { class: 'f' }, 'Excel file', file)), info, result);
+}
+
+// Entries page: find stops entered twice (same date, line, shift, times and fault) and remove the extra copies.
+async function dtDupClean(q, done) {
+  let r;
+  try { r = await api('POST', '/api/downtime/duplicates', q); } catch (e) { return toast(e.message, true); }
+  if (!r.duplicates.length) return toast('No double entries in these dates');
+  const dlg = dtModal(h('h2', {}, `${r.duplicates.length} double entries`),
+    h('p', { class: 'muted', style: 'margin-top:-8px' }, `These stops are in the app twice (same date, line, shift, times and fault). The extra copies – ${dtNum(r.minutes)} min counted twice – will be removed; the first copy stays.`),
+    h('div', { class: 'tablewrap', style: 'max-height:50vh;overflow:auto' }, h('table', { class: 't' },
+      h('thead', {}, h('tr', {}, ['Date', 'Line · shift', 'Time', 'Min', 'Fault'].map(x => h('th', {}, x)))),
+      h('tbody', {}, r.duplicates.map(x => h('tr', {}, h('td', { class: 'nw' }, dmy(x.stop_date)), h('td', { class: 'nw' }, `${x.machine} · ${x.shift}`), h('td', { class: 'nw' }, x.time),
+        h('td', { class: 'num' }, x.minutes), h('td', {}, x.fault)))))),
+    h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn danger', type: 'button', onclick: async () => {
+        try { const x = await api('POST', '/api/downtime/duplicates', { ...q, apply: true }); toast(`${x.removed} double entries removed`); dlg.close(); done(); }
+        catch (e) { toast(e.message, true); }
+      } }, `Remove ${r.duplicates.length} copies`)));
+  dlg.classList.add('wide');
 }
 
 // ---------- Fault requests: the floor asks, the admin approves ----------

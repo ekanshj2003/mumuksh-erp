@@ -39,7 +39,9 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     if (r.minutes > 360) return 'Very long stop (over 6 hours) – please confirm';
     if (sh) {
       const off = offsetIn(r.start_time, sh);
-      if (off > sh.length_min && off < 1410) return `Start ${r.start_time} is outside the ${sh.name} shift – use 24-hour time (8:40 PM = 20:40)`;
+      // A stop can't start at or after the shift's end (Night 07:30 is the end, not a start).
+      if (off >= sh.length_min && off < 1410) return `Start ${r.start_time} is outside the ${sh.name} shift – use 24-hour time (8:40 PM = 20:40)`;
+      if (off >= 1410) return `Starts ${r.start_time}, before the ${sh.name} shift begins (${sh.start_time}) – does it belong to the previous shift?`;
       const a = off, b = off + r.minutes;
       const o = (siblings || []).find(x => x.id !== r.id && x.status === 'done' && x.minutes > 0 &&
         offsetIn(x.start_time, sh) < b && a < offsetIn(x.start_time, sh) + x.minutes);
@@ -115,7 +117,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const faults = String(req.query.faults || '').split(',').map(Number).filter(Boolean);
     if (faults.length) rows = rows.filter(r => faults.includes(r.fault_no));
     const q = str(req.query.q, 60).toLowerCase();
-    if (q) rows = rows.filter(r => `${r.remarks} ${r.operator}`.toLowerCase().includes(q));
+    if (q) rows = rows.filter(r => `${r.remarks} ${r.operator} ${r.root_cause} ${r.action_taken}`.toLowerCase().includes(q));
     if (req.query.problems === '1') rows = rows.filter(r => r.check && r.status !== 'running');
     rows.sort((a, b) => b.stop_date.localeCompare(a.stop_date) || ((shifts[b.shift] || {}).sort || 0) - ((shifts[a.shift] || {}).sort || 0)
       || (shifts[b.shift] ? offsetIn(b.start_time, shifts[b.shift]) : 0) - (shifts[a.shift] ? offsetIn(a.start_time, shifts[a.shift]) : 0) || b.id - a.id);
@@ -145,7 +147,8 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
       if (!start || !end) throw bad(`Stop ${i + 1}: start and end time (HH:MM, 24-hour)`);
       const f = await validFault(x.fault_no);
       rows.push({ id: -(i + 1), stop_date: b.stop_date, shift: sh.name, machine_id: m.id, fault_no: f.no, fault_name: f.name,
-        start_time: start, end_time: end, minutes: minsBetween(start, end), status: 'done', remarks: str(x.remarks, 300) });
+        start_time: start, end_time: end, minutes: minsBetween(start, end), status: 'done', remarks: str(x.remarks, 300),
+        root_cause: str(x.root_cause, 300), action_taken: str(x.action_taken, 300) });
     }
     const existing = (await fetchStops({ from: b.stop_date, to: b.stop_date, machine_id: m.id, shift: sh.name })).filter(r => r.status === 'done');
     const warnings = rows.map((r, i) => { const c = checkOf(r, sh, existing.concat(rows)); return c ? `Stop ${i + 1}: ${c}` : ''; }).filter(Boolean);
@@ -154,9 +157,9 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     await db.tx(async (t) => {
       for (const r of rows) {
         await t.run(`INSERT INTO downtime_stops (stop_date, shift, machine_id, fault_no, start_time, end_time, minutes, status,
-          operator_id, operator, remarks, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          operator_id, operator, remarks, root_cause, action_taken, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [r.stop_date, r.shift, r.machine_id, r.fault_no, r.start_time, r.end_time, r.minutes, 'done', op.operator_id, op.operator,
-          r.remarks, 'typed', req.user.id, at]);
+          r.remarks, r.root_cause, r.action_taken, 'typed', req.user.id, at]);
       }
       await log(t, req.user, 'downtime_added', `${m.name} ${b.stop_date} ${sh.name}: ${rows.length} stop(s), ${rows.reduce((a, r) => a + r.minutes, 0)} min`
         + (warnings.length ? ` · saved with ${warnings.length} warning(s)` : ''));
@@ -186,8 +189,9 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const f = await validFault(req.body.fault_no ?? r.fault_no);
     const end = nowIST().time;
     const minutes = Math.max(0, Math.round((Date.now() - Date.parse(r.started_at)) / 60000));
-    await db.run(`UPDATE downtime_stops SET status = 'done', end_time = ?, minutes = ?, fault_no = ?, remarks = ?, edited_by = ?, edited_at = ?
-      WHERE id = ?`, [end, minutes, f.no, 'remarks' in req.body ? str(req.body.remarks, 300) : r.remarks, req.user.id, now(), r.id]);
+    await db.run(`UPDATE downtime_stops SET status = 'done', end_time = ?, minutes = ?, fault_no = ?, remarks = ?, root_cause = ?, action_taken = ?, edited_by = ?, edited_at = ?
+      WHERE id = ?`, [end, minutes, f.no, 'remarks' in req.body ? str(req.body.remarks, 300) : r.remarks,
+      'root_cause' in req.body ? str(req.body.root_cause, 300) : r.root_cause, 'action_taken' in req.body ? str(req.body.action_taken, 300) : r.action_taken, req.user.id, now(), r.id]);
     await log(db, req.user, 'downtime_timer_stopped', `#${r.id}: ${r.start_time}–${end}, ${minutes} min, fault ${f.no}`);
     res.json({ ok: true, minutes });
   }));
@@ -199,7 +203,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const f = filters(req.body || {});
     const shifts = await shiftMap();
     const plus12 = (t) => { const m = (hm2m(t) + 720) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-    const outside = (t, sh) => { const o = offsetIn(t, sh); return o > sh.length_min && o < 1410; };
+    const outside = (t, sh) => { const o = offsetIn(t, sh); return o >= sh.length_min && o < 1410; };
     const changes = [];
     for (const r of await fetchStops(f)) {
       const sh = shifts[r.shift];
@@ -231,13 +235,15 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const end = 'end_time' in b ? hm(b.end_time) : r.end_time;
     if (!start || !end) throw bad('Start and end time (HH:MM, 24-hour)');
     const remarks = 'remarks' in b ? str(b.remarks, 300) : r.remarks;
+    const root_cause = 'root_cause' in b ? str(b.root_cause, 300) : r.root_cause;
+    const action_taken = 'action_taken' in b ? str(b.action_taken, 300) : r.action_taken;
     const minutes = minsBetween(start, end);
     const changes = [['date', r.stop_date, date], ['shift', r.shift, sh.name], ['line', r.machine_id, m.id], ['fault', r.fault_no, f.no],
-      ['operator', r.operator, op.operator], ['start', r.start_time, start], ['end', r.end_time, end], ['remarks', r.remarks, remarks]]
+      ['operator', r.operator, op.operator], ['start', r.start_time, start], ['end', r.end_time, end], ['remarks', r.remarks, remarks], ['root cause', r.root_cause, root_cause], ['action', r.action_taken, action_taken]]
       .filter(([, a, c]) => String(a ?? '') !== String(c ?? '')).map(([k, a, c]) => `${k} ${a ?? ''} → ${c ?? ''}`);
     await db.run(`UPDATE downtime_stops SET stop_date=?, shift=?, machine_id=?, fault_no=?, operator_id=?, operator=?, start_time=?, end_time=?,
-      minutes=?, status='done', remarks=?, edited_by=?, edited_at=? WHERE id=?`,
-    [date, sh.name, m.id, f.no, op.operator_id, op.operator, start, end, minutes, remarks, req.user.id, now(), r.id]);
+      minutes=?, status='done', remarks=?, root_cause=?, action_taken=?, edited_by=?, edited_at=? WHERE id=?`,
+    [date, sh.name, m.id, f.no, op.operator_id, op.operator, start, end, minutes, remarks, root_cause, action_taken, req.user.id, now(), r.id]);
     if (changes.length) await log(db, req.user, 'downtime_changed', `#${r.id}: ${changes.join(', ')}`);
     res.json({ ok: true });
   }));
@@ -416,49 +422,162 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     res.json({ totals, pareto, byCount, byCategory, categories, lineShift, daily: days, shutdowns: offs });
   }));
 
-  // ---------- Import from the Downtime Excel (admin) ----------
-  // The page reads the Excel and sends rows in chunks. Lines are matched by name or code, operators by name
-  // (combined names like "Kamal/Tuhin" are kept as typed), faults by number.
-  app.post('/api/admin/downtime/import', auth, need('downtime_import'), wrap(async (req, res) => {
+  // ---------- Import from the Downtime Excel ----------
+  // Every row is checked against what is already in the app, so nothing is entered twice:
+  //  • 12-hour times are corrected first (Night 08:40 → 20:40), in the file and in the app's own rows when comparing;
+  //  • same line, shift, date, start, end and fault as a stop in the app → already there, skipped;
+  //  • same times but a different fault / operator / remarks → the app's stop is updated to the Excel;
+  //  • otherwise → new stop;
+  //  • stops in the app for the same date, line and shift that the Excel doesn't have are listed. Those that overlap an
+  //    Excel stop, or came from an earlier Excel import, are old copies and are removed by default; stops typed into the
+  //    app are kept unless the admin ticks them.
+  // preview: true only reports; the page then sends the same rows with the chosen removals.
+  const IMPORT_MAX = 6000;
+  const plus12 = (t) => { const m = (hm2m(t) + 720) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  const minus12 = plus12;
+  const outsideShift = (t, sh) => { const o = offsetIn(t, sh); return o >= sh.length_min && o < 1410; };
+  function norm12(start, end, sh) {
+    let s0 = start, e0 = end, note = '';
+    if (sh && outsideShift(s0, sh) && !outsideShift(plus12(s0), sh)) { s0 = plus12(s0); if (e0) e0 = plus12(e0); note = `time was ${start}–${end || ''}`; }
+    if (e0 && minsBetween(s0, e0) > 720 && minsBetween(s0, minus12(e0)) < minsBetween(s0, e0)) { const e1 = minus12(e0); note = note || `end was ${e0}`; e0 = e1; }
+    return { start: s0, end: e0, note };
+  }
+  async function importPlan(req) {
     const stops = Array.isArray(req.body.stops) ? req.body.stops : [];
-    const offs = Array.isArray(req.body.shutdowns) ? req.body.shutdowns : [];
-    if (stops.length > MAX_ROWS || offs.length > MAX_ROWS) throw bad('Send at most 600 rows at a time');
+    if (stops.length > IMPORT_MAX) throw bad(`At most ${IMPORT_MAX} rows in one file`);
     const shifts = await shiftMap();
     const machines = await db.all('SELECT * FROM machines');
     const emps = await db.all('SELECT * FROM employees');
-    const faults = new Set((await db.all('SELECT no FROM faults')).map(r => r.no));
-    const findLine = (v) => { const s = str(v, 60).toLowerCase(); return machines.find(m => m.name.toLowerCase() === s || (m.code && m.code.toLowerCase() === s)); };
-    const errors = []; let added = 0, offAdded = 0, skipped = 0;
-    const at = now();
-    await db.tx(async (t) => {
-      for (const [i, x] of stops.entries()) {
-        const line = findLine(x.line), sh = shifts[str(x.shift, 20)];
-        const start = hm(x.start), end = x.end ? hm(x.end) : null, fno = Number(x.fault_no);
-        const err = !isDate(x.date || '') ? 'date' : !sh ? `shift "${x.shift}"` : !line ? `line "${x.line}"` : !start ? 'start time'
-          : (x.end && !end) ? 'end time' : !faults.has(fno) ? `fault ${x.fault_no}` : '';
-        if (err) { errors.push(`Row ${x.row || i + 1}: unknown ${err}`); continue; }
-        const dup = await t.get(`SELECT 1 AS x FROM downtime_stops WHERE stop_date = ? AND shift = ? AND machine_id = ? AND start_time = ?
-          AND fault_no = ? AND COALESCE(end_time, '') = ? AND source = 'import' AND deleted_at IS NULL`, [x.date, sh.name, line.id, start, fno, end || '']);
-        if (dup) { skipped++; continue; } // importing the same file twice adds nothing
-        const name = str(x.operator, 80);
-        const e = emps.find(p => p.name.toLowerCase() === name.toLowerCase());
-        await t.run(`INSERT INTO downtime_stops (stop_date, shift, machine_id, fault_no, start_time, end_time, minutes, status,
-          operator_id, operator, remarks, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [x.date, sh.name, line.id, fno, start, end, end ? minsBetween(start, end) : null, 'done', e ? e.id : null, e ? e.name : name,
-          str(x.remarks, 300), 'import', req.user.id, at]);
-        added++;
+    const faultNames = new Map((await db.all('SELECT no, name FROM faults')).map(r => [r.no, r.name]));
+    // Faults from the file's Fault List sheet count as known in the preview (they are added just before saving).
+    for (const f of (Array.isArray(req.body.fault_list) ? req.body.fault_list : []).slice(0, 1000)) { const no = Number(f.no); if (no > 0 && !faultNames.has(no)) faultNames.set(no, str(f.name, 80)); }
+    const findLine = (v) => { const x = str(v, 60).toLowerCase(); return machines.find(m => m.name.toLowerCase() === x || (m.code && m.code.toLowerCase() === x)); };
+    const errors = [], groups = new Map();
+    for (const [i, x] of stops.entries()) {
+      const line = findLine(x.line), sh = shifts[str(x.shift, 20)];
+      const start = hm(x.start), end = x.end ? hm(x.end) : null, fno = Number(x.fault_no);
+      const err = !isDate(x.date || '') ? 'date' : !sh ? `shift "${x.shift}"` : !line ? `line "${x.line}"` : !start ? 'start time'
+        : (x.end && !end) ? 'end time' : !faultNames.has(fno) ? `fault ${x.fault_no}` : '';
+      if (err) { errors.push(`Row ${x.row || i + 1}: unknown ${err}`); continue; }
+      const n = norm12(start, end, sh);
+      const name = str(x.operator, 80), e = emps.find(p => p.name.toLowerCase() === name.toLowerCase());
+      const row = { row: x.row || i + 1, date: x.date, shift: sh.name, machine_id: line.id, machine: line.name, fault_no: fno, fault: `${fno} · ${faultNames.get(fno)}`,
+        start: n.start, end: n.end, fixed: n.note, operator_id: e ? e.id : null, operator: e ? e.name : name, remarks: str(x.remarks, 300),
+        root_cause: str(x.root_cause, 300), action_taken: str(x.action_taken, 300) };
+      const k = `${x.date}|${sh.name}|${line.id}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(row);
+    }
+    const plan = { add: [], same: [], update: [], dupInFile: [], extra: [], errors };
+    for (const [k, rows] of groups) {
+      const [date, shift, mid] = k.split('|');
+      const sh = shifts[shift];
+      const have = (await db.all(`SELECT s.*, f.name AS fault_name FROM downtime_stops s LEFT JOIN faults f ON f.no = s.fault_no
+        WHERE s.stop_date = ? AND s.shift = ? AND s.machine_id = ? AND s.deleted_at IS NULL AND s.status = 'done' ORDER BY s.id`, [date, shift, Number(mid)]))
+        .map(r => ({ ...r, n: norm12(r.start_time, r.end_time, sh) }));
+      const used = new Set(), seen = new Set();
+      const sameTimes = (h0, r) => h0.n.start === r.start && (h0.n.end || '') === (r.end || '');
+      for (const r of rows) {
+        const sig = `${r.start}|${r.end}|${r.fault_no}`;
+        if (seen.has(sig)) { plan.dupInFile.push(r); continue; }
+        seen.add(sig);
+        let m = have.find(h0 => !used.has(h0.id) && sameTimes(h0, r) && h0.fault_no === r.fault_no);
+        if (m) {
+          used.add(m.id);
+          const timeFix = m.start_time !== r.start || (m.end_time || '') !== (r.end || '');
+          const details = (m.operator || '') !== r.operator || (m.remarks || '') !== r.remarks
+            || (r.root_cause && (m.root_cause || '') !== r.root_cause) || (r.action_taken && (m.action_taken || '') !== r.action_taken);
+          if (timeFix) plan.update.push({ id: m.id, row: r, why: `time ${m.start_time}–${m.end_time || ''} → ${r.start}–${r.end || ''}` });
+          else if (details && (r.operator || r.remarks || r.root_cause || r.action_taken)) plan.update.push({ id: m.id, row: r, why: 'operator / remarks / root cause / action updated' });
+          else plan.same.push(r);
+          continue;
+        }
+        m = have.find(h0 => !used.has(h0.id) && sameTimes(h0, r));
+        if (m) { used.add(m.id); plan.update.push({ id: m.id, row: r, why: `fault ${m.fault_no ?? '—'} → ${r.fault_no}${m.start_time !== r.start ? `, time ${m.start_time} → ${r.start}` : ''}` }); continue; }
+        plan.add.push(r);
       }
-      for (const [i, z] of offs.entries()) {
-        const line = findLine(z.line), sh = shifts[str(z.shift, 20)];
-        if (!isDate(z.date || '') || !sh || !line) { errors.push(`Shutdown ${i + 1}: unknown ${!sh ? 'shift' : !line ? 'line' : 'date'}`); continue; }
-        if (await t.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ?', [z.date, sh.name, line.id])) { skipped++; continue; }
+      // In the app, not in the Excel.
+      const off = (t) => offsetIn(t, sh);
+      for (const h0 of have.filter(x => !used.has(x.id))) {
+        const a = off(h0.n.start), b = a + (h0.minutes || 0);
+        const ov = rows.find(r => off(r.start) < b && a < off(r.start) + (r.end ? minsBetween(r.start, r.end) : 0));
+        plan.extra.push({ id: h0.id, date, shift, machine: (machines.find(x => x.id === Number(mid)) || {}).name, time: `${h0.start_time}–${h0.end_time || ''}`,
+          minutes: h0.minutes, fault: h0.fault_no ? `${h0.fault_no} · ${h0.fault_name || ''}` : '—', operator: h0.operator, source: h0.source,
+          overlaps: ov ? `${ov.start}–${ov.end || ''} ${ov.fault}` : '', remove: !!ov || h0.source === 'import' });
+      }
+    }
+    return plan;
+  }
+  app.post('/api/admin/downtime/import', auth, need('downtime_import'), wrap(async (req, res) => {
+    const plan = await importPlan(req);
+    const offs = Array.isArray(req.body.shutdowns) ? req.body.shutdowns : [];
+    const brief = (r) => ({ row: r.row, date: r.date, shift: r.shift, machine: r.machine, time: `${r.start}–${r.end || ''}`, fault: r.fault, fixed: r.fixed });
+    if (req.body.preview) {
+      return res.json({ add: plan.add.length, same: plan.same.length, dupInFile: plan.dupInFile.length,
+        update: plan.update.map(u => ({ id: u.id, why: u.why, ...brief(u.row) })), extra: plan.extra,
+        fixed: plan.add.concat(plan.update.map(u => u.row)).filter(r => r.fixed).length,
+        sample_add: plan.add.slice(0, 200).map(brief), errors: plan.errors.slice(0, 50), error_count: plan.errors.length, shutdowns: offs.length });
+    }
+    const removeIds = new Set((Array.isArray(req.body.remove_ids) ? req.body.remove_ids : []).map(Number));
+    const removable = plan.extra.filter(x => removeIds.has(x.id));
+    const shifts = await shiftMap(), machines = await db.all('SELECT * FROM machines');
+    const at = now(); let offAdded = 0, offSkipped = 0;
+    await db.tx(async (t) => {
+      for (const r of plan.add)
+        await t.run(`INSERT INTO downtime_stops (stop_date, shift, machine_id, fault_no, start_time, end_time, minutes, status,
+          operator_id, operator, remarks, root_cause, action_taken, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [r.date, r.shift, r.machine_id, r.fault_no, r.start, r.end, r.end ? minsBetween(r.start, r.end) : null, 'done', r.operator_id, r.operator, r.remarks,
+          r.root_cause, r.action_taken, 'import', req.user.id, at]);
+      for (const u of plan.update) {
+        const r = u.row;
+        await t.run(`UPDATE downtime_stops SET fault_no = ?, start_time = ?, end_time = ?, minutes = ?, operator_id = COALESCE(?, operator_id),
+          operator = CASE WHEN ? <> '' THEN ? ELSE operator END, remarks = CASE WHEN ? <> '' THEN ? ELSE remarks END,
+          root_cause = CASE WHEN ? <> '' THEN ? ELSE root_cause END, action_taken = CASE WHEN ? <> '' THEN ? ELSE action_taken END, edited_by = ?, edited_at = ? WHERE id = ?`,
+        [r.fault_no, r.start, r.end, r.end ? minsBetween(r.start, r.end) : null, r.operator_id, r.operator, r.operator, r.remarks, r.remarks,
+          r.root_cause, r.root_cause, r.action_taken, r.action_taken, req.user.id, at, u.id]);
+      }
+      for (const x of removable) await t.run('UPDATE downtime_stops SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL', [at, req.user.id, x.id]);
+      for (const z of offs) {
+        const line = machines.find(m => m.name.toLowerCase() === str(z.line, 60).toLowerCase() || (m.code && m.code.toLowerCase() === str(z.line, 60).toLowerCase()));
+        const sh = shifts[str(z.shift, 20)];
+        if (!isDate(z.date || '') || !sh || !line) { plan.errors.push(`Shutdown on ${z.date}: unknown ${!sh ? 'shift' : !line ? 'line' : 'date'}`); continue; }
+        if (await t.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ?', [z.date, sh.name, line.id])) { offSkipped++; continue; }
         await t.run('INSERT INTO shift_shutdowns (stop_date, shift, machine_id, reason, created_by, created_at) VALUES (?,?,?,?,?,?)',
           [z.date, sh.name, line.id, str(z.reason, 120) || 'Shift shut down', req.user.id, at]);
         offAdded++;
       }
-      if (added || offAdded) await log(t, req.user, 'downtime_imported', `${added} stops, ${offAdded} shutdowns from Excel`);
+      await log(t, req.user, 'downtime_imported', `Excel: ${plan.add.length} added, ${plan.update.length} updated, ${plan.same.length} already there, ${removable.length} old copies removed`
+        + (removable.length ? ` (#${removable.map(x => x.id).join(', #')})` : '') + `, ${offAdded} shutdowns`);
     });
-    res.json({ added, shutdowns: offAdded, skipped, errors: errors.slice(0, 50), error_count: errors.length });
+    res.json({ added: plan.add.length, updated: plan.update.length, same: plan.same.length, removed: removable.length, dupInFile: plan.dupInFile.length,
+      shutdowns: offAdded, shutdowns_skipped: offSkipped, errors: plan.errors.slice(0, 50), error_count: plan.errors.length });
+  }));
+
+  // ---------- Clean up double entries already in the app ----------
+  // Same date, shift, line, start, end and fault (after 12-hour correction) more than once → keep the first, remove the rest.
+  app.post('/api/downtime/duplicates', auth, need('downtime_delete'), wrap(async (req, res) => {
+    const f = filters(req.body || {});
+    const shifts = await shiftMap();
+    const groups = new Map();
+    for (const r of (await fetchStops(f)).filter(r => r.status === 'done')) {
+      const n = norm12(r.start_time, r.end_time, shifts[r.shift]);
+      const k = `${r.stop_date}|${r.shift}|${r.machine_id}|${n.start}|${n.end}|${r.fault_no}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    const extra = [];
+    for (const list of groups.values()) if (list.length > 1) {
+      list.sort((a, b) => a.id - b.id);
+      for (const r of list.slice(1)) extra.push({ id: r.id, stop_date: r.stop_date, shift: r.shift, machine: r.machine, time: `${r.start_time}–${r.end_time}`,
+        minutes: r.minutes, fault: r.fault_no ? `${r.fault_no} · ${r.fault_name || ''}` : '—', operator: r.operator, keep: list[0].id });
+    }
+    extra.sort((a, b) => a.stop_date.localeCompare(b.stop_date) || a.id - b.id);
+    if (!req.body.apply) return res.json({ duplicates: extra, minutes: extra.reduce((a, x) => a + (x.minutes || 0), 0) });
+    await db.tx(async (t) => {
+      for (const x of extra) await t.run('UPDATE downtime_stops SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL', [now(), req.user.id, x.id]);
+      if (extra.length) await log(t, req.user, 'downtime_duplicates_removed', `${extra.length} double entries: #${extra.map(x => x.id).join(', #')}`);
+    });
+    res.json({ removed: extra.length });
   }));
 }
 
