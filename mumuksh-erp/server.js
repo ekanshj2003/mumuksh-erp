@@ -37,6 +37,26 @@ const PERMISSIONS = [
     { label: 'Reopen locked / cancelled orders', edit: 'unlock' },
     { label: 'Delete orders permanently', delete: 'delete' },
   ] },
+  { module: 'Purchase & Inventory', rows: [
+    { label: 'Indents (edit = approve / reject)', view: 'indent_view', add: 'indent', edit: 'indent_approve' },
+    { label: 'Purchase orders (edit = record / accept supplier PI, delete = cancel)', view: 'po_view', add: 'po', edit: 'pi_accept', delete: 'po_cancel' },
+    { label: 'Inward / GRN (delete = cancel a GRN)', view: 'grn_view', add: 'grn', delete: 'grn_cancel' },
+    { label: 'Quality check (QC) of received material', edit: 'qc' },
+    { label: 'RM stock, rolls, ledger, purchase register', view: 'stock_view' },
+    { label: 'Opening stock, transfers, adjustments (edit = approve adjustments)', add: 'stock_move', edit: 'stock_approve' },
+    { label: 'Suppliers, locations, RM categories & fields', edit: 'inv_masters' },
+  ] },
+  { module: 'Production', rows: [
+    { label: 'Production entries: A / B / bulk / C / scrap (delete = cancel)', view: 'prod_view', add: 'prod', delete: 'prod_cancel' },
+    { label: 'Sorting & packing of bulk', add: 'sorting' },
+    { label: 'Production report', view: 'prod_reports' },
+  ] },
+  { module: 'Finished Goods', rows: [
+    { label: 'FG stock and movements', view: 'fg_view' },
+    { label: 'Dispatch, transfer, opening stock (delete = cancel)', add: 'fg_move', delete: 'fg_cancel' },
+    { label: 'FG stock adjustment', edit: 'fg_adjust' },
+    { label: 'Pack sizes of Brand / SKU (pcs / pkt, pkt / ctn)', edit: 'fg_masters' },
+  ] },
   { module: 'People', rows: [
     { label: 'Shift roster (who works which shift and line)', view: 'roster_view', edit: 'roster' },
   ] },
@@ -57,11 +77,15 @@ const ALL_PERMS = [...new Set(PERMISSIONS.flatMap(m => m.rows.flatMap(r => ['vie
 const DT_FULL = ['downtime_view', 'downtime', 'downtime_edit', 'downtime_delete', 'shutdown', 'shutdown_undo', 'downtime_reports', 'fault_request', 'names'];
 const ROLES = {
   admin: { label: 'Super Admin', perms: ALL_PERMS },
-  plant_manager: { label: 'Plant Manager', perms: ['rm', 'plan', 'cancel', 'see_required', 'reports', ...DT_FULL, 'roster_view', 'roster'] },
-  store_manager: { label: 'Store Manager', perms: ['rm', 'issue'] },
-  supervisor: { label: 'Supervisor', perms: [...DT_FULL, 'roster_view', 'roster'] },
+  plant_manager: { label: 'Plant Manager', perms: ['rm', 'plan', 'cancel', 'see_required', 'reports', ...DT_FULL, 'roster_view', 'roster',
+    'indent_view', 'indent', 'po_view', 'grn_view', 'stock_view', 'prod_view', 'prod', 'prod_cancel', 'sorting', 'prod_reports', 'fg_view'] },
+  store_manager: { label: 'Store Manager', perms: ['rm', 'issue', 'indent_view', 'indent', 'po_view', 'grn_view', 'grn', 'stock_view', 'stock_move'] },
+  purchase: { label: 'Purchase Manager', perms: ['indent_view', 'indent_approve', 'po_view', 'po', 'pi_accept', 'po_cancel', 'grn_view', 'stock_view', 'inv_masters'] },
+  qc: { label: 'QC Inspector', perms: ['grn_view', 'qc', 'stock_view'] },
+  fg_store: { label: 'FG Store', perms: ['fg_view', 'fg_move', 'prod_view', 'sorting'] },
+  supervisor: { label: 'Supervisor', perms: [...DT_FULL, 'roster_view', 'roster', 'prod_view', 'prod', 'sorting'] },
   operator: { label: 'Operator', perms: ['downtime_view', 'downtime', 'downtime_reports', 'fault_request', 'roster_view'] },
-  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports', 'roster_view'] },
+  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports', 'roster_view', 'indent_view', 'po_view', 'grn_view', 'stock_view', 'prod_view', 'prod_reports', 'fg_view'] },
   custom: { label: 'Custom access', perms: [] },
 };
 const parseAccess = (txt) => { try { const a = JSON.parse(txt || '[]'); return Array.isArray(a) ? a.filter(p => ALL_PERMS.includes(p)) : []; } catch { return []; } };
@@ -120,6 +144,7 @@ function qty(v, label, max = MAX_QTY, whole = false) {
 
 async function main() {
   const db = await open();
+  let inv = null; // inventory module: takes issue / return slip quantities out of (and back into) stock rolls
   console.log(`Database: ${db.kind === 'postgres' ? 'online Postgres (DATABASE_URL)' : 'local file'}`);
 
   // ---------- Defaults ----------
@@ -158,7 +183,8 @@ async function main() {
   // New permissions added to a template reach the people who are on that template (once per permission).
   {
     const done = new Set(String((await db.get("SELECT value FROM settings WHERE key = 'perms_rolled'") || {}).value || '').split(',').filter(Boolean));
-    const fresh = ['roster_view', 'roster'].filter(p => !done.has(p));
+    const fresh = ['roster_view', 'roster', 'indent_view', 'indent', 'po_view', 'grn_view', 'grn', 'stock_view', 'stock_move', 'prod_view', 'prod', 'prod_cancel',
+      'sorting', 'prod_reports', 'fg_view'].filter(p => !done.has(p));
     if (fresh.length) {
       for (const u of await db.all('SELECT id, role, access FROM users WHERE is_super = 0 AND access IS NOT NULL')) {
         const tpl = ROLES[u.role]; if (!tpl || u.role === 'custom') continue;
@@ -218,7 +244,8 @@ async function main() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '200kb' }));
+  const smallJson = express.json({ limit: '200kb' }), fileJson = express.json({ limit: '8mb' });
+  app.use((req, res, next) => (req.path === '/api/inv/files' ? fileJson : smallJson)(req, res, next));
   app.use(cookieParser());
   app.use((req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
@@ -1264,6 +1291,7 @@ async function main() {
     if (!s) return res.status(404).json({ error: 'Not found' });
     await db.tx(async (t) => {
       const mv = await t.all('SELECT doc_no FROM movements WHERE order_id = ?', [s.id]);
+      await t.run("DELETE FROM rm_ledger WHERE ref_type IN ('rm_issue','rm_return') AND ref_id IN (SELECT id FROM movements WHERE order_id = ?)", [s.id]);
       await t.run('DELETE FROM movement_lines WHERE movement_id IN (SELECT id FROM movements WHERE order_id = ?)', [s.id]);
       await t.run('DELETE FROM movements WHERE order_id = ?', [s.id]);
       await t.run('DELETE FROM slips WHERE id = ?', [s.id]);
@@ -1324,6 +1352,7 @@ async function main() {
         await t.run('INSERT INTO movement_lines (movement_id, order_line_id, material_name, unit, roll_lot, qty, remarks) VALUES (?,?,?,?,?,?,?)',
           [mid, r.o.id, r.o.material_name, r.o.unit, r.roll_lot, r.q, r.remarks]);
       }
+      if (inv) await inv.syncMove(t, mid, req.user);
       await log(t, req.user, `${b.type}_created`, `${docNo} · ${M.person} ${person} · ` +
         rows.map(r => `${r.o.material_name} ${r.q} ${r.o.unit}`).join(', ').slice(0, 900), s);
       return mid;
@@ -1447,6 +1476,7 @@ async function main() {
         await t.run('INSERT INTO movement_lines (movement_id, order_line_id, material_name, unit, roll_lot, qty, remarks) VALUES (?,?,?,?,?,?,?)',
           [m.id, r.o.id, r.o.material_name, r.o.unit, r.roll_lot, r.q, r.remarks]);
       }
+      if (inv) await inv.syncMove(t, m.id, req.user);
       const at = now(), changes = ch.join('\n');
       await t.run('UPDATE movements SET person = ?, remarks = ?, edit_count = ? WHERE id = ?', [person, remarks, Number(m.edit_count || 0) + 1, m.id]);
       await t.run('INSERT INTO movement_edits (movement_id, edited_by, edited_at, reason, changes) VALUES (?,?,?,?,?)', [m.id, req.user.id, at, reason, changes]);
@@ -1483,6 +1513,7 @@ async function main() {
         if (s.good_pcs !== null && !Number(others.n)) throw bad('This is the only issue slip of a completed order. Remove the production report first.');
       }
       await t.run('UPDATE movements SET cancelled_at = ?, cancelled_by = ?, cancel_reason = ? WHERE id = ?', [now(), req.user.id, reason, m.id]);
+      if (inv) await inv.syncMove(t, m.id, req.user);
       await log(t, req.user, `${m.type}_cancelled`, `${m.doc_no}: ${reason}`, s);
     });
     res.json({ ok: true });
@@ -1571,6 +1602,9 @@ async function main() {
 
   // ================= Module 2: Downtime Log (downtime.js) =================
   require('./people').register(app, { db, auth, need, wrap, bad, log, str, isDate, now });
+  const modDeps = { db, auth, need, wrap, bad, log, str, isDate, now, todayIST, nextNo, qty, round3, can };
+  inv = require('./inventory').register(app, modDeps);
+  require('./production').register(app, modDeps);
   require('./downtime').register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode: async (deptId) => nextCode(db, await prefixOf(db, deptId)) });
 
   // ================= One-time upgrades of older data =================

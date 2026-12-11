@@ -691,3 +691,49 @@ details.dtfold[open] > summary { margin-bottom: 12px; }
   table.dtt .c-act { text-align: right; padding-top: 6px; }
   table.dtt .c-act .link { padding: 4px 6px; }
 }
+
+/* ===== Purchase & Inventory, Production, Finished Goods ===== */
+.ivback { margin: 0 0 8px; }
+.ivkv { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 20px; }
+.ivkv div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ivkv span { font-size: 12px; color: var(--muted); font-weight: 700; }
+.ivkv b { font-weight: 600; overflow-wrap: anywhere; }
+.ivtot { display: flex; gap: 18px; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; color: var(--muted); }
+.ivtot b { color: var(--text); font-variant-numeric: tabular-nums; }
+.t.ivform td { vertical-align: top; }
+.t.ivform input, .t.ivform select { min-width: 70px; padding: 6px 8px; }
+.t.ivform td:first-child select { min-width: 220px; }
+.ivinc { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; margin: 6px 0; }
+.ivinc input { width: auto; }
+.ivblock { border-left: 4px solid #1D4F91; }
+.ivfoot { margin-top: 10px; }
+.ivgrp td { background: var(--tint); font-weight: 800; color: var(--navy); }
+.ivsub td { font-weight: 700; background: #fafbfd; }
+.ivlow td { background: #FFF6F5; }
+.ivwarn { color: #8a4b00; font-weight: 700; }
+.ivqcbar { position: sticky; top: 64px; z-index: 3; border-color: #1D4F91; }
+.ivqc-accepted { background: #E6F4EC; } .ivqc-rejected { background: #FBE9E7; } .ivqc-hold { background: #FFF4E5; }
+.ivlotcell { display: flex; gap: 4px; align-items: center; }
+.ivmulti { position: relative; }
+.ivmulti summary { list-style: none; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: #fff; cursor: pointer; font-weight: 400; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ivmulti summary::-webkit-details-marker { display: none; }
+.ivmpop { position: absolute; z-index: 10; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 8px; min-width: 240px; max-height: 280px; overflow: auto; }
+.ivmlist label { display: flex; gap: 8px; align-items: center; padding: 4px 2px; font-weight: 400; color: var(--text); font-size: 13px; }
+.ivmlist input { width: auto; }
+.ivcats { display: grid; grid-template-columns: 260px 1fr; gap: 18px; align-items: start; }
+.ivcatlist { display: flex; flex-direction: column; gap: 2px; padding: 12px; }
+.ivcatlist a { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 8px; text-decoration: none; color: var(--text); font-weight: 600; }
+.ivcatlist a small { color: var(--muted); font-weight: 400; }
+.ivcatlist a.on, .ivcatlist a:hover { background: var(--tint); color: var(--navy); }
+.t.ivreg td, .t.ivreg th { white-space: nowrap; font-size: 12.5px; }
+.prgrade { border-top: 1px solid var(--line); padding: 14px 0 4px; }
+.prgrade:first-child { border-top: 0; padding-top: 0; }
+.prgrade h3 { margin: 0 0 8px; font: 800 15px "Red Hat Display", sans-serif; }
+.prg-A h3, .pill.prg-A { color: #1E7B45; } .pill.prg-A { background: #E6F4EC; }
+.prg-B h3, .pill.prg-B { color: #8a4b00; } .pill.prg-B { background: #FFF4E5; }
+.pill.prg-BULK, .pill.prg-BULK_IN { background: #E3EEFB; color: #1d4f91; } .pill.prg-C { background: #F1E7FA; color: #5b2a86; } .pill.prg-SCRAP { background: #FBE9E7; color: var(--danger); }
+.prsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.prsum div { display: flex; flex-direction: column; } .prsum span { font-size: 12px; color: var(--muted); font-weight: 700; }
+.prsum b { font: 800 24px "Red Hat Display", sans-serif; font-variant-numeric: tabular-nums; } .prsum .bad b, .prsum .bad span { color: var(--danger); }
+@media (max-width: 760px) { .ivcats { grid-template-columns: 1fr; } .ivqcbar { position: static; } }
+@media print { .noprint, .ivback, .tabs, button.btn, a.btn { display: none !important; } .card { box-shadow: none; border: 0; padding: 0; } }

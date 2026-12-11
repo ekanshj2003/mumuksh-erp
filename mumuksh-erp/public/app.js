@@ -60,6 +60,13 @@ const ROUTE_PERMS = {
   dt: ['downtime'], 'dt-list': ['downtime_view'], 'dt-report': ['downtime_reports'], 'dt-faults': ['fault_request', 'fault_approve'], 'dt-import': ['downtime_import'],
   slips: ['rm'], slip: ['rm'], move: ['rm'], new: ['plan'], issue: ['issue'], return: ['issue'], consumption: ['reports'],
   roster: ['roster_view', 'roster'],
+  ind: ['indent_view', 'indent', 'indent_approve'], 'ind-new': ['indent'], 'ind-view': ['indent_view', 'indent', 'indent_approve', 'po'],
+  po: ['po_view', 'po'], 'po-new': ['po'], 'po-view': ['po_view', 'po', 'grn'],
+  grn: ['grn_view', 'grn', 'qc', 'stock_move'], 'grn-new': ['grn', 'stock_move'], 'grn-view': ['grn_view', 'grn', 'qc', 'stock_view'], qc: ['qc'],
+  stock: ['stock_view', 'stock_move'], item: ['stock_view', 'stock_move', 'issue', 'qc'], preg: ['stock_view', 'po_view'],
+  smove: ['stock_view', 'stock_move'], 'smove-new': ['stock_move'], 'smove-view': ['stock_view', 'stock_move'], 'inv-masters': ['inv_masters'],
+  'prd-new': ['prod', 'sorting'], prd: ['prod_view', 'prod', 'sorting'], 'prd-view': ['prod_view', 'prod', 'sorting'], 'prd-report': ['prod_reports'],
+  fg: ['fg_view', 'fg_move'], 'fg-led': ['fg_view', 'fg_move'], fgdocs: ['fg_view', 'fg_move'], 'fgdoc-new': ['fg_move', 'fg_adjust'], fgdoc: ['fg_view', 'fg_move'], 'fg-pack': ['fg_masters'],
   masters: ['masters'], bom: ['bom'], materials: ['materials'], users: ['users'], activity: ['activity'], settings: ['settings'], password: ['__super'],
 };
 const canRoute = (k) => !ROUTE_PERMS[k] || ROUTE_PERMS[k].some(p => p === '__super' ? isAdmin() : canDo(p));
@@ -87,6 +94,10 @@ function renderNav() {
       ['dt-faults', canDo('fault_approve') ? 'Fault requests' : 'Request a fault'], ['dt-import', 'Import from Excel']],
     rm: [['new', '+ New order'], ['slips', 'Orders & slips'], ['consumption', 'Consumption']],
     people: [['roster', 'Shift roster']],
+    inv: [['ind', 'Indents'], ['po', 'Purchase orders'], ['grn', 'Inward (GRN)'], ['qc', 'QC'], ['stock', 'RM stock'], ['preg', 'Purchase register'],
+      ['smove', 'Transfers & adjustments'], ['inv-masters', 'Suppliers & setup']],
+    prod: [['prd-new', '+ Production entry'], ['prd', 'Entries'], ['prd-report', 'Report']],
+    fg: [['fg', 'FG stock'], ['fgdocs', 'Dispatch & movements'], ['fg-pack', 'Pack sizes']],
     masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['users', 'Users & access'], ['activity', 'Activity'], ['settings', 'Settings']],
   };
   for (const k in links) links[k] = links[k].filter(l => canRoute(l[0]));
@@ -101,7 +112,7 @@ function renderNav() {
     if (open) {
       const sub = h('div', { class: 'modlinks', style: `--mc:${MOD_COLOR[k][0]}` });
       for (const l of links[k].filter(Boolean)) {
-        const on = cur === l[0] || (l[0] === 'slips' && ['slip', 'issue', 'return', 'move'].includes(cur));
+        const on = cur === l[0] || (l[0] === 'slips' && ['slip', 'issue', 'return', 'move'].includes(cur)) || NAV_PARENT[cur] === l[0];
         if (on) pageLabel = l[1].replace('+ ', '');
         sub.append(h('a', { href: '#/' + l[0], class: on ? 'active' : '' }, l[1],
           l[0] === 'dt-faults' && canDo('fault_approve') ? h('span', { class: 'navbadge', id: 'faultReqBadge', hidden: !state.faultReqs }, String(state.faultReqs || '')) : null));
@@ -143,6 +154,12 @@ const MODULES = {
     text: 'Production orders, raw-material issue and return slips, consumption and BOM reconciliation.' },
   people: { label: 'People', home: 'roster', routes: ['roster'], can: () => canRoute('roster'),
     text: 'Shift roster: who works which shift and line each day.' },
+  inv: { label: 'Purchase & Inventory', home: 'stock', routes: ['ind', 'ind-new', 'ind-view', 'po', 'po-new', 'po-view', 'grn', 'grn-new', 'grn-view', 'qc', 'stock', 'item', 'preg', 'smove', 'smove-new', 'smove-view', 'inv-masters'],
+    can: () => MODULES.inv.routes.some(canRoute), text: 'Indent → PO → supplier PI → GRN → QC → roll-wise RM stock, purchase register, transfers.' },
+  prod: { label: 'Production', home: 'prd', routes: ['prd-new', 'prd', 'prd-view', 'prd-report'], can: () => MODULES.prod.routes.some(canRoute),
+    text: 'Line and shift output: A grade, B grade, bulk, C grade and scrap; sorting & packing of bulk.' },
+  fg: { label: 'Finished Goods', home: 'fg', routes: ['fg', 'fg-led', 'fgdocs', 'fgdoc-new', 'fgdoc', 'fg-pack'], can: () => MODULES.fg.routes.some(canRoute),
+    text: 'FG stock by godown in cartons, packets and pieces; dispatch, transfer and opening stock.' },
   masters: { label: 'Masters & admin', home: 'masters', routes: ['masters', 'bom', 'materials', 'users', 'activity', 'settings', 'password'], can: () => ['masters', 'bom', 'materials', 'users', 'activity', 'settings'].some(canRoute),
     text: 'Shared lists used by every module: lines, shifts, employees, faults, materials, BOM. Users and settings.' },
 };
@@ -160,7 +177,14 @@ const MOD_ICON = {
 };
 MOD_ICON.people = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.6c2.3.2 4 1.8 4.5 4.4"/></svg>';
 MOD_ICON.home = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>';
-const MOD_COLOR = { downtime: ['#C62828', '#FDECEC'], rm: ['#0E5A61', '#E7F1F1'], people: ['#B26A00', '#FFF3DC'], masters: ['#8A2BB5', '#F5ECFA'] };
+const MOD_COLOR = { downtime: ['#C62828', '#FDECEC'], rm: ['#0E5A61', '#E7F1F1'], people: ['#B26A00', '#FFF3DC'], masters: ['#8A2BB5', '#F5ECFA'],
+  inv: ['#1D4F91', '#E3EEFB'], prod: ['#2E7D32', '#E6F4EC'], fg: ['#AD1457', '#FCE4EF'] };
+MOD_ICON.inv = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-7h10v7M7 17h10"/></svg>';
+MOD_ICON.prod = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20M4 20V10l5 3V10l5 3V6h6v14"/></svg>';
+MOD_ICON.fg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="1.5"/><path d="M3 11h18M9 7V4h6v3"/></svg>';
+// Pages that open from a menu link (keeps that link highlighted). Modules add to this.
+const NAV_PARENT = { 'ind-new': 'ind', 'ind-view': 'ind', 'po-new': 'po', 'po-view': 'po', 'grn-new': 'grn', 'grn-view': 'grn', item: 'stock',
+  'smove-new': 'smove', 'smove-view': 'smove', 'prd-view': 'prd', 'fg-led': 'fg', 'fgdoc-new': 'fgdocs', fgdoc: 'fgdocs' };
 async function viewHome() {
   const m = myModules();
   const hr = new Date().getHours();
@@ -177,6 +201,7 @@ async function viewHome() {
       ic, h('b', {}, MODULES[k].label), h('span', { class: 'muted' }, MODULES[k].text), h('div', { class: 'stat' }, h('span', {}, 'Open module'), h('i', {}, '→')));
   });
   const reqNote = h('div', {});
+  if (typeof invNotices === 'function') invNotices(reqNote);
   if (canDo('fault_approve')) dtPendingFaults().then(n => { if (n) reqNote.replaceChildren(h('a', { class: 'notice', href: '#/dt-faults' },
     h('b', {}, `${n} fault request${n > 1 ? 's' : ''} waiting for your approval`), h('span', {}, 'Review →'))); });
   render(h('div', { class: 'hero' }, h('div', {}, h('p', { class: 'hello' }, hello), h('p', { class: 'sub', style: 'margin:0' }, 'Here is how the plant is doing.')),
@@ -614,7 +639,7 @@ async function viewMoveNew(type, orderId) {
       h('td', { class: 'num' }, fmt(l.qty_to_issue, d)), h('td', { class: 'num' }, l.issued ? fmt(l.issued, d) : '–'),
       isIssue ? h('td', { class: 'num' }, l.returned ? fmt(l.returned, d) : '–') : null,
       h('td', { class: 'calc' }, fmt(avail, d)),
-      h('td', {}, lot), h('td', {}, q, warn), h('td', {}, rmk)) };
+      h('td', {}, h('div', { class: 'ivlotcell' }, lot, typeof invRollPick === 'function' ? invRollPick(l, lot, q, type, s.id) : null)), h('td', {}, q, warn), h('td', {}, rmk)) };
   });
   const fillAll = h('button', { class: 'btn small ghost', onclick: () => {
     rows.forEach(r => { if (!r.q.disabled && r.avail > 0) { r.q.value = r.l.unit === 'kg' ? +r.avail.toFixed(3) : Math.floor(r.avail); r.q.dispatchEvent(new Event('input')); } });
@@ -709,7 +734,7 @@ async function viewMove(id) {
       return { l, q, lot, rmk, tr: h('tr', { style: off ? 'opacity:.5' : '' },
         h('td', { class: 'muted' }, l.sr), h('td', {}, l.material_name), h('td', {}, l.unit),
         h('td', { class: 'num' }, cur ? fmt(curQ, d) : '–'), h('td', { class: 'num' }, fmt(room, d)),
-        h('td', {}, q, warn), h('td', {}, lot), h('td', {}, rmk)) };
+        h('td', {}, q, warn), h('td', {}, h('div', { class: 'ivlotcell' }, lot, typeof invRollPick === 'function' ? invRollPick(l, lot, q, m.type, s.id) : null)), h('td', {}, rmk)) };
     });
     const save = h('button', { class: 'btn' }, 'Save changes');
     save.addEventListener('click', async () => {
@@ -1831,4 +1856,5 @@ function viewInstall() {
   ].filter(Boolean));
 }
 
-route();
+// Start once every module's script has loaded.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', route); else route();

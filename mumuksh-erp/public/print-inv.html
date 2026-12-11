@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Print</title>
+<link rel="icon" href="/icons/favicon-32.png">
+<link rel="stylesheet" href="/print.css">
+<style>
+  .terms { font-size: 9px; color: #333; margin-top: 4mm; white-space: pre-wrap; border: 1px solid var(--grid); padding: 6px 8px; }
+  .totals { width: 70mm; margin-left: auto; border-collapse: collapse; font-size: 10px; margin-top: 2mm; }
+  .totals td { border: 1px solid var(--grid); padding: 3px 7px; } .totals td:last-child { text-align: right; font-weight: 700; }
+  .totals tr:last-child td { background: var(--net); color: var(--navy); font-size: 11px; }
+  .labels { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .lab { border: 1.5px solid #000; border-radius: 3mm; padding: 3mm 4mm; height: 62mm; display: flex; flex-direction: column; page-break-inside: avoid; break-inside: avoid; font-size: 10px; }
+  .lab .top { display: flex; justify-content: space-between; align-items: center; font-size: 9px; color: #444; }
+  .lab .top img { height: 7mm; }
+  .lab .code { font: 800 22px Arial; letter-spacing: .03em; margin: 1mm 0 0; }
+  .lab .mat { font-weight: 700; font-size: 12px; }
+  .lab .spec { color: #222; line-height: 1.35; margin-top: 1mm; flex: 1; overflow: hidden; }
+  .lab .qty { font: 800 16px Arial; }
+  .lab svg { width: 100%; height: 12mm; display: block; }
+  .lab.qc-pending .code::after, .lab.qc-hold .code::after { content: '  QC PENDING'; font-size: 10px; color: #b42318; }
+  .lab.qc-rejected { border-color: #b42318; } .lab.qc-rejected .code::after { content: '  REJECTED'; font-size: 10px; color: #b42318; }
+  @media print { .labels { gap: 3mm; } }
+</style>
+</head>
+<body>
+<div class="bar"><button onclick="window.print()">Print</button><a href="javascript:history.back()">Back</a></div>
+<div class="page" id="page"><p style="text-align:center;color:#888">Loading…</p></div>
+<script>
+'use strict';
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v);
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+const num = (n, d = 2) => (n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: d }));
+const money = (n) => (n === null || n === undefined ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const dmy = (iso) => (iso ? iso.slice(0, 10).split('-').reverse().join('-') : '');
+const get = (u) => fetch(u, { credentials: 'same-origin' }).then(r => { if (r.status === 401) location.href = '/'; if (!r.ok) throw new Error('Not found'); return r.json(); });
+const header = (st, title, sub) => [h('div', { class: 'head' },
+  h('div', { class: 'co' }, h('img', { src: '/logo.png', alt: '' }), h('div', {}, h('div', { class: 'n' }, st.company_name || ''), h('div', { class: 'l' }, st.company_line || '')))),
+  h('div', { class: 'title' }, h('div', { class: 'a' }, title), sub ? h('div', { class: 'b' }, sub) : null)];
+const details = (rows) => h('table', { class: 'd' }, h('tbody', {}, rows.map(([a, b, c, d]) => h('tr', {}, h('td', { class: 'k' }, a), h('td', { class: 'v' }, b ?? ''), h('td', { class: 'k' }, c || ''), h('td', { class: 'v' }, d ?? '')))));
+const table = (heads, rows, foot) => h('table', { class: 'm' }, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows), foot ? h('tfoot', {}, foot) : null);
+const td = (v, cls) => h('td', { class: cls || '' }, v ?? '');
+const signs = (cols) => h('table', { class: 's', style: 'margin-top:8mm' }, h('tbody', {}, h('tr', {}, cols.map(t => h('td', { class: 't' }, t))), h('tr', {}, cols.map(() => h('td', { class: 'sig' }))), h('tr', {}, cols.map(() => h('td', { class: 'nm' }, 'Name & date:')))));
+const fieldText = (f, v) => (v === null || v === undefined || v === '' ? '' : Array.isArray(v) ? v.join(', ') : `${f.type === 'date' ? dmy(v) : v}${f.unit ? ' ' + f.unit : ''}`);
+const attrsText = (fields, attrs, per) => (fields || []).filter(f => (!per || f.per === per) && attrs && attrs[f.key] !== undefined && attrs[f.key] !== '').map(f => `${f.label}: ${fieldText(f, attrs[f.key])}`).join(' · ');
+
+// Code 128 (set B) barcode as SVG, for the stock code on roll labels.
+function code128(text) {
+  const P = '212222222122222221121223121322131222122213122312132212221213221312231212112232122132122231113222123122123221223211221132221231213212223112312131311222321122321221312212322112322211212123212321232121111323131123131321112313132113132311211313231113231311112133112331132131113123113321133121313121211331231131213113213311213131311123311321331121312113312311332111314111221411431111111224111422121124121421141122141221112214112412122114122411142112142211241211221114413111241112134111111242121142121241114212124112124211411212421112421211212141214121412121111143111341131141114113114311411113411311113141114131311141411131211412211214211232',
+    W = []; for (let i = 0; i < P.length; i += 6) W.push(P.slice(i, i + 6));
+  W.push('2331112');
+  const codes = [104]; for (const ch of text) codes.push(ch.charCodeAt(0) - 32);
+  let sum = 104; for (let i = 1; i < codes.length; i++) sum += codes[i] * i;
+  codes.push(sum % 103, 106);
+  let x = 10, bars = '';
+  for (const c of codes) { const w = W[c]; for (let i = 0; i < w.length; i++) { const n = Number(w[i]); if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${n}" height="40"/>`; x += n; } }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + 10} 40" preserveAspectRatio="none">${bars}</svg>`;
+}
+
+(async () => {
+  const qs = new URLSearchParams(location.search), type = qs.get('type'), id = qs.get('id');
+  const page = document.getElementById('page');
+  try {
+    const st = await get('/api/settings');
+    let out = [];
+    if (type === 'po') {
+      const p = await get('/api/inv/pos/' + id);
+      document.title = p.doc_no;
+      const hasRate = p.grand !== undefined;
+      out = [...header(st, 'PURCHASE ORDER', p.state === 'draft' ? 'DRAFT — not yet sent' : p.state === 'cancelled' ? 'CANCELLED' : ''),
+        h('div', { class: 'sec' }, 'Supplier and order'),
+        details([['PO No.', p.doc_no, 'PO date', dmy(p.doc_date)], ['Supplier', p.supplier_name, 'GSTIN', p.supplier_gstin], ['Address', p.supplier_address, 'Contact', [p.supplier_contact, p.supplier_phone].filter(Boolean).join(' · ')],
+          ['Delivery by', dmy(p.delivery_date), 'Payment terms', p.payment_terms], ['Delivery terms', p.delivery_terms, 'Our GSTIN / address', st.company_line]]),
+        h('div', { class: 'sec' }, 'Materials'),
+        table(['Sr', 'Material', 'Specification', 'Qty', 'Unit', ...(hasRate ? ['Rate ₹', 'GST %', 'Amount ₹'] : [])], p.lines.map((l, i) => h('tr', {}, td(i + 1, 'sr'), td(l.material_name), td(l.spec),
+          td(num(l.qty, 3), 'n'), td(l.unit, 'c'), ...(hasRate ? [td(money(l.rate), 'n'), td(num(l.gst_pct), 'n'), td(money(l.amount), 'n')] : [])))),
+        hasRate ? h('table', { class: 'totals' }, h('tbody', {}, h('tr', {}, h('td', {}, 'Amount'), h('td', {}, money(p.total))), h('tr', {}, h('td', {}, 'GST'), h('td', {}, money(p.gst))), h('tr', {}, h('td', {}, 'Total ₹'), h('td', {}, money(p.grand))))) : null,
+        p.remarks ? h('div', { class: 'terms' }, p.remarks) : null,
+        p.terms ? h('div', { class: 'terms' }, h('b', {}, 'Terms: '), p.terms) : null,
+        signs(['Prepared by', 'Checked by', 'Authorised signatory'])];
+    } else if (type === 'ind') {
+      const i = await get('/api/inv/indents/' + id);
+      document.title = i.doc_no;
+      out = [...header(st, 'MATERIAL INDENT'), details([['Indent No.', i.doc_no, 'Date', dmy(i.doc_date)], ['Requested by', i.requested_by, 'Department', i.department], ['Needed by', dmy(i.needed_by), 'Priority', i.priority], ['Remarks', i.remarks, 'Status', i.status]]),
+        h('div', { class: 'sec' }, 'Materials'), table(['Sr', 'Material', 'Specification', 'Qty asked', 'Approved', 'Unit', 'Remarks'], i.lines.map((l, k) => h('tr', {}, td(k + 1, 'sr'), td(l.material_name), td(l.spec), td(num(l.qty, 3), 'n'), td(num(l.approved_qty, 3), 'n'), td(l.unit, 'c'), td(l.remarks)))),
+        signs(['Requested by', 'Approved by', 'Purchase'])];
+    } else if (type === 'grn') {
+      const g = await get('/api/inv/grns/' + id);
+      document.title = g.doc_no;
+      out = [...header(st, g.kind === 'opening' ? 'OPENING STOCK' : 'GOODS RECEIPT NOTE (GRN)', g.cancelled_at ? 'CANCELLED' : ''),
+        details([['GRN No.', g.doc_no, 'Date', dmy(g.doc_date)], ['Supplier', g.supplier_name, 'PO No.', g.po_no], ['Invoice / challan', g.invoice_no, 'Invoice date', dmy(g.invoice_date)], ['Vehicle', g.vehicle_no, 'Transporter', g.transporter], ['Kept at', g.location_name, 'QC remarks', g.qc_remarks]])];
+      for (const l of g.lines) {
+        const pk = l.fields.filter(f => f.per === 'pkg');
+        out.push(h('div', { class: 'sec' }, `${l.material_name} — lot ${l.lot_no || '—'}${l.mfg_date ? ' · mfg ' + dmy(l.mfg_date) : ''}${l.exp_date ? ' · exp ' + dmy(l.exp_date) : ''}`),
+          h('div', { style: 'font-size:9.5px;margin:1mm 0' }, attrsText(l.fields, l.attrs, 'lot'), l.coa_ok ? ' · COA checked' : ''),
+          table(['Sr', 'Code', (l.pkg_name || 'Item') + ' no.', 'Count', 'Qty', ...pk.map(f => f.label), 'QC'], l.items.map((it, k) => h('tr', {}, td(k + 1, 'sr'), td(it.code), td(it.pkg_no), td(Number(it.pkg_count) !== 1 ? num(it.pkg_count) : '', 'n'),
+            td(num(it.qty_in, 3) + ' ' + l.unit, 'n'), ...pk.map(f => td(fieldText(f, it.attrs[f.key]))), td(it.qc_status, 'c'))),
+            h('tr', {}, h('td', { colspan: 3 }, 'Total'), td(num(l.pkgs), 'n'), td(num(l.total, 3) + ' ' + l.unit, 'n'), h('td', { colspan: pk.length + 1 }))));
+      }
+      out.push(signs(['Received by (store)', 'QC checked by', 'Approved by']));
+    } else if (type === 'labels') {
+      // Labels for every roll of a GRN, or for the rolls in ?items=1,2,3
+      const meta = await get('/api/inv/meta');
+      let items = [];
+      if (qs.get('items')) items = await Promise.all(qs.get('items').split(',').filter(Boolean).slice(0, 200).map(x => get('/api/inv/items/' + Number(x))));
+      else { const g = await get('/api/inv/grns/' + id); items = g.lines.flatMap(l => l.items.map(it => ({ ...it, material_name: l.material_name, unit: l.unit, lot_no: l.lot_no, mfg_date: l.mfg_date, exp_date: l.exp_date, lot_attrs: l.attrs, fields: l.fields, supplier_name: g.supplier_name, grn_no: g.doc_no, grn_date: g.doc_date, balance: it.balance }))); }
+      document.title = 'Labels';
+      out = [h('div', { class: 'labels' }, items.map(i => {
+        const lab = h('div', { class: 'lab qc-' + i.qc_status },
+          h('div', { class: 'top' }, h('img', { src: '/logo.png', alt: '' }), h('span', {}, `${i.grn_no || ''} · ${dmy(i.grn_date)}`)),
+          h('div', { class: 'code' }, i.code), h('div', { class: 'mat' }, i.material_name),
+          h('div', { class: 'spec' }, [i.supplier_name, i.lot_no ? 'Lot ' + i.lot_no : '', i.pkg_no ? 'No. ' + i.pkg_no : '', i.mfg_date ? 'Mfg ' + dmy(i.mfg_date) : '', i.exp_date ? 'Exp ' + dmy(i.exp_date) : ''].filter(Boolean).join(' · '),
+            h('br'), attrsText((i.fields || []).filter(f => !['uses', 'supplier_product'].includes(f.key)), { ...(i.lot_attrs || {}), ...(i.attrs || {}) })),
+          h('div', { class: 'qty' }, `${num(i.qty_in, 3)} ${i.unit}${Number(i.pkg_count) !== 1 ? ` · ${num(i.pkg_count)} pcs` : ''}`));
+        const bc = h('div', {}); bc.innerHTML = code128(i.code); lab.append(bc);
+        return lab;
+      }))];
+    } else if (type === 'fgdoc') {
+      const d = await get('/api/fg/docs/' + id);
+      document.title = d.doc_no;
+      const t = { dispatch: 'DELIVERY CHALLAN', transfer: 'STOCK TRANSFER', opening: 'FG OPENING STOCK', adjust: 'FG STOCK ADJUSTMENT' }[d.kind];
+      const G = { A: 'A grade', B: 'B grade', BULK: 'Bulk', C: 'C grade', SCRAP: 'Scrap' };
+      const kgs = (g) => g === 'C' || g === 'SCRAP';
+      out = [...header(st, t, d.cancelled_at ? 'CANCELLED' : ''), details([['No.', d.doc_no, 'Date', dmy(d.doc_date)], ['From', d.from_name, d.kind === 'dispatch' ? 'Party' : 'To', d.kind === 'dispatch' ? d.party : d.to_name],
+        ['Invoice no.', d.invoice_no, 'Vehicle no.', d.vehicle_no], ['Remarks', d.remarks, '', '']]),
+        h('div', { class: 'sec' }, 'Goods'),
+        table(['Sr', 'Grade', 'Product', 'Brand / SKU', 'Size', 'Pcs/pkt', 'Pkt/ctn', 'Cartons', 'Packets', 'Pcs', 'Total'], d.lines.map((l, k) => h('tr', {}, td(k + 1, 'sr'), td(G[l.grade]), td(l.product_name), td(l.sku_code ? `${l.sku_code} ${l.brand || ''}` : ''), td(l.size),
+          td(l.pcs_per_pkt || '', 'n'), td(l.pkt_per_ctn || '', 'n'), td(l.ctn ? num(l.ctn) : '', 'n'), td(l.pkt ? num(l.pkt) : '', 'n'), td(l.pcs && !kgs(l.grade) ? num(l.pcs) : '', 'n'), td(`${num(l.qty)} ${kgs(l.grade) ? 'kg' : 'pcs'}`, 'net'))),
+          h('tr', {}, h('td', { colspan: 7 }, 'Total'), td(num(d.lines.reduce((a, l) => a + Number(l.ctn || 0), 0)), 'n'), h('td', { colspan: 3 }))),
+        signs(['Prepared by', 'Checked by', d.kind === 'dispatch' ? 'Received by (party)' : 'Received by'])];
+    } else if (type === 'prd') {
+      const e = await get('/api/prod/entries/' + id);
+      document.title = e.doc_no;
+      const G = { A: 'A grade', B: 'B grade', BULK: 'Bulk', C: 'C grade', SCRAP: 'Scrap', BULK_IN: 'Bulk taken' };
+      out = [...header(st, e.kind === 'sorting' ? 'SORTING & PACKING REPORT' : 'PRODUCTION REPORT', e.cancelled_at ? 'CANCELLED' : ''),
+        details([['No.', e.doc_no, 'Date', dmy(e.doc_date)], ['Line', e.machine, 'Shift', e.shift], ['Product', `${e.product_name} ${e.size || ''}`, 'Production order', e.order_no], ['Operator', e.operator, 'Kept at', e.location_name]]),
+        h('div', { class: 'sec' }, 'Output'), table(['Grade', 'Brand / SKU', 'Cartons', 'Packets', 'Loose pcs', 'Total'], e.lines.map(l => h('tr', {}, td(G[l.grade]), td(l.sku_code || ''), td(l.ctn ? num(l.ctn) : '', 'n'), td(l.pkt ? num(l.pkt) : '', 'n'),
+          td(['A', 'B'].includes(l.grade) && l.pcs ? num(l.pcs) : '', 'n'), td(`${num(l.qty)} ${['C', 'SCRAP'].includes(l.grade) ? 'kg' : 'pcs'}`, 'net')))),
+        e.remarks ? h('div', { class: 'terms' }, e.remarks) : null, signs(['Operator', 'Supervisor', 'FG store'])];
+    } else throw new Error('Unknown print');
+    page.replaceChildren(...out.filter(Boolean));
+    if (qs.get('auto') === '1') { const img = page.querySelector('img'); const go = () => setTimeout(() => window.print(), 200); if (!img || img.complete) go(); else img.addEventListener('load', go, { once: true }); }
+  } catch (e) { page.replaceChildren(h('p', { style: 'color:#b42318;text-align:center' }, e.message)); }
+})();
+</script>
+</body>
+</html>
