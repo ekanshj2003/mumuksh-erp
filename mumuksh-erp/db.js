@@ -231,6 +231,9 @@ const MIGRATIONS = (pg) => [
   // Inventory: each material belongs to an RM category and can have a minimum stock.
   `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}category_id INTEGER`,
   `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}min_stock ${pg ? 'DOUBLE PRECISION' : 'REAL'}`,
+  // What a material is counted in (Roll, Bag, Box …; blank = its category's) and the usual weight of one, to work out counts from kg.
+  `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}stock_unit TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pkg_wt ${pg ? 'DOUBLE PRECISION' : 'REAL'}`,
   // Issue / return slip lines: which stock roll they came from (filled by the inventory module).
   `ALTER TABLE movement_lines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}stock_note TEXT NOT NULL DEFAULT ''`,
   // Finished goods: pack size of each Brand / SKU.

@@ -79,7 +79,7 @@ function code128(text) {
           ['Delivery by', dmy(p.delivery_date), 'Payment terms', p.payment_terms], ['Delivery terms', p.delivery_terms, 'Our GSTIN / address', st.company_line]]),
         h('div', { class: 'sec' }, 'Materials'),
         table(['Sr', 'Material', 'Specification', 'Qty', 'Unit', ...(hasRate ? ['Rate ₹', 'GST %', 'Amount ₹'] : [])], p.lines.map((l, i) => h('tr', {}, td(i + 1, 'sr'), td(l.material_name), td(l.spec),
-          td(num(l.qty, 3), 'n'), td(l.unit, 'c'), ...(hasRate ? [td(money(l.rate), 'n'), td(num(l.gst_pct), 'n'), td(money(l.amount), 'n')] : [])))),
+          h('td', { class: 'n' }, num(l.qty, 3), l.pkg_wt && !['kg', 'lot', String(l.unit).toLowerCase()].includes(String(l.pkg_name).toLowerCase()) ? h('div', { style: 'font-size:8px;color:#595959' }, `≈ ${num(l.qty / l.pkg_wt, 1)} ${String(l.pkg_name).toLowerCase()}s`) : null), td(l.unit, 'c'), ...(hasRate ? [td(money(l.rate), 'n'), td(num(l.gst_pct), 'n'), td(money(l.amount), 'n')] : [])))),
         hasRate ? h('table', { class: 'totals' }, h('tbody', {}, h('tr', {}, h('td', {}, 'Amount'), h('td', {}, money(p.total))), h('tr', {}, h('td', {}, 'GST'), h('td', {}, money(p.gst))), h('tr', {}, h('td', {}, 'Total ₹'), h('td', {}, money(p.grand))))) : null,
         p.remarks ? h('div', { class: 'terms' }, p.remarks) : null,
         p.terms ? h('div', { class: 'terms' }, h('b', {}, 'Terms: '), p.terms) : null,

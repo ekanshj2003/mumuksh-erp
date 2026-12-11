@@ -132,6 +132,11 @@ Supplier, lot no., roll / bag / box no., quantity and COA are always asked. Star
 | Hook, Magic Tape, PP Tape | Roll | Producer, supplier's product name, our product name, width, colour | Length |
 | Packing material | Bundle | Size, print / brand | |
 
+**Units.** Weight (kg, or pcs for packing material) stays the unit of the BOM, indents, purchase orders, rates and issue / return slips.
+Stock is also **counted** in each material's own unit: Non Woven, PE, Pulp and tapes in rolls, SAP in bags, Spandex and Glue in boxes, packing material in bundles.
+Setup → Materials → **Counted in** changes it per material (Roll, Bag, Box, Bundle, Carton, Drum, Spool, Pcs, Kg; blank = the category's unit), and **Qty in one**
+(e.g. 25 kg per SAP bag) makes indents and POs show "≈ 40 bags". RM stock shows e.g. "36 bags (1 part used) · 895 kg"; a part-used roll or bag counts as one.
+
 The admin can rename fields, change choices, add or remove fields and categories at any time. Old receipts keep what was written.
 Existing materials were put into a category from their name; check them under Setup → Materials (also the minimum stock per material).
 

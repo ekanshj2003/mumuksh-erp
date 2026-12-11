@@ -10,6 +10,15 @@ const ivQ = (n, u) => (n === null || n === undefined || n === '' ? '' : ivNum(n,
 const ivMat = (id) => (IV.meta.materials.find(m => m.id === id) || {});
 const ivCat = (id) => (IV.meta.categories.find(c => c.id === id) || { fields: [], pkg_name: 'Lot', show_mfg: 0, show_exp: 0, name: 'Other' });
 const ivCatOfMat = (mid) => ivCat(ivMat(mid).category_id);
+// What a material is counted in (Roll, Bag, Box …): its own setting, else its category's.
+const ivUnit = (mid) => ivMat(mid).stock_unit || ivCatOfMat(mid).pkg_name || 'Lot';
+// True when that unit is a package (roll, bag …) and not just the weight unit itself.
+const ivIsPack = (mid) => { const u = ivUnit(mid).toLowerCase(); return u !== 'kg' && u !== 'lot' && u !== String(ivMat(mid).unit || '').toLowerCase(); };
+const ivPlural = (unit, n) => { const u = String(unit || 'item').toLowerCase(); if (n === 1 || ['pcs', 'kg'].includes(u)) return u; return /(x|s|ch|sh)$/.test(u) ? u + 'es' : u + 's'; };
+const ivCount = (n, unit) => `${ivNum(n, 2)} ${ivPlural(unit, Number(n))}`;
+// "≈ 8.5 rolls" for a weight, using the usual weight of one roll / bag set on the material.
+const ivApprox = (mid, q) => { const m = ivMat(mid); return ivIsPack(mid) && m.pkg_wt && Number(q) > 0 ? `≈ ${ivCount(Math.round(q / m.pkg_wt * 10) / 10, ivUnit(mid))}` : ''; };
+const ivApproxEl = (mid, q) => { const t = ivApprox(mid, q); return t ? h('div', { class: 'muted', style: 'font-size:11px;font-weight:400' }, t) : null; };
 const ivLocName = (id) => (IV.meta.locations.find(l => l.id === id) || {}).name || '';
 const IV_STATE = {
   pending: ['Waiting for approval', 'st-issued'], approved: ['Approved', 'st-planned'], part_ordered: ['Part ordered', 'st-issued'], ordered: ['Ordered', 'st-completed'],
@@ -148,9 +157,9 @@ async function viewIndNew(id) {
   const rows = [];
   const addRow = (l = {}) => {
     const info = h('td', { class: 'muted', style: 'font-size:12px' });
-    const showInfo = () => { const m = ivMat(Number(mat.value)), s = stock.find(x => x.material_id === m.id); ivSet(info, m.id ? `${m.unit}${s ? ' · in stock ' + ivQ(s.available, m.unit) : ''}` : ''); };
+    const showInfo = () => { const m = ivMat(Number(mat.value)), s = stock.find(x => x.material_id === m.id); ivSet(info, m.id ? `${m.unit}${ivApprox(m.id, qn.value) ? ' ' + ivApprox(m.id, qn.value) : ''}${s ? ' · in stock ' + ivQ(s.available, m.unit) + (ivIsPack(m.id) && s.units ? ` (${ivCount(s.units, ivUnit(m.id))})` : '') : ''}` : ''); };
     const mat = ivMatSelect(l.material_id, showInfo);
-    const qn = h('input', { type: 'number', step: 'any', min: 0, value: l.qty ?? '', style: 'width:110px' });
+    const qn = h('input', { type: 'number', step: 'any', min: 0, value: l.qty ?? '', style: 'width:110px', oninput: () => showInfo() });
     const spec = h('input', { value: l.spec || '', placeholder: 'GSM, width, colour …' }), rk = h('input', { value: l.remarks || '' });
     const r = { mat, qn, spec, rk };
     const tr = h('tr', {}, h('td', {}, mat), h('td', {}, qn), info, h('td', {}, spec), h('td', {}, rk),
@@ -199,7 +208,7 @@ async function viewIndView(id) {
     h('div', { class: 'card' }, h('h2', {}, 'Materials'), ivTable(['Material', 'Qty asked', 'Approved', 'Ordered', 'Specification', 'Remarks'], i.lines.map(l => {
       let ap = ivQ(l.approved_qty, l.unit);
       if (approving) { const el = h('input', { type: 'number', step: 'any', min: 0, value: l.qty, style: 'width:110px' }); apq.set(l.id, el); ap = el; }
-      return h('tr', {}, h('td', {}, l.material_name), h('td', { class: 'num' }, ivQ(l.qty, l.unit)), h('td', { class: 'num' }, ap), h('td', { class: 'num' }, ivQ(l.ordered, l.unit)), h('td', {}, l.spec), h('td', {}, l.remarks));
+      return h('tr', {}, h('td', {}, l.material_name), h('td', { class: 'num' }, ivQ(l.qty, l.unit), ivApproxEl(l.material_id, l.qty)), h('td', { class: 'num' }, ap), h('td', { class: 'num' }, ivQ(l.ordered, l.unit)), h('td', {}, l.spec), h('td', {}, l.remarks));
     })), approving ? h('p', { class: 'muted', style: 'font-size:13px' }, 'You can lower the approved quantity before approving.') : null,
       i.pos.length ? h('p', {}, 'Purchase orders: ', i.pos.map(p => [h('a', { href: '#/po-view/' + p.id }, p.doc_no), ' '])) : null),
     err, h('div', { class: 'row' }, btns));
@@ -250,14 +259,16 @@ async function viewPoNew(arg) {
     ivSet(totals, h('span', {}, 'Amount ', h('b', {}, '₹ ' + ivNum(t))), h('span', {}, 'GST ', h('b', {}, '₹ ' + ivNum(g))), h('span', {}, 'Total ', h('b', {}, '₹ ' + ivNum(t + g))));
   };
   const addRow = (l = {}) => {
-    const unit = h('td', { class: 'muted' }, l.material_id ? ivMat(l.material_id).unit : '');
-    const mat = ivMatSelect(l.material_id, () => { unit.textContent = ivMat(Number(mat.value)).unit || ''; });
-    const qn = h('input', { type: 'number', step: 'any', min: 0, value: l.qty ?? '', style: 'width:100px', oninput: calc });
+    const unit = h('td', { class: 'muted' });
+    const showUnit = () => { const mid = Number(mat.value); ivSet(unit, mid ? ivMat(mid).unit : '', mid ? ivApproxEl(mid, qn.value) : null); };
+    const mat = ivMatSelect(l.material_id, () => showUnit());
+    const qn = h('input', { type: 'number', step: 'any', min: 0, value: l.qty ?? '', style: 'width:100px', oninput: () => { calc(); showUnit(); } });
     const rate = h('input', { type: 'number', step: 'any', min: 0, value: l.rate ?? '', style: 'width:90px', oninput: calc });
     const gst = h('input', { type: 'number', step: 'any', min: 0, value: l.gst_pct ?? 18, style: 'width:64px', oninput: calc });
     const spec = h('input', { value: l.spec || '' }), rk = h('input', { value: l.remarks || '' });
     const amt = h('td', { class: 'num' });
     const r = { mat, qn, rate, gst, spec, rk, amt, indent_line_id: l.indent_line_id || null };
+    showUnit();
     const tr = h('tr', {}, h('td', {}, mat, l.indent_no ? h('div', { class: 'muted', style: 'font-size:11px' }, 'from ' + l.indent_no) : null), h('td', {}, qn), unit, h('td', {}, rate), h('td', {}, gst), amt,
       h('td', {}, spec), h('td', {}, rk), h('td', {}, h('button', { class: 'btn small ghost', onclick: () => { rows.splice(rows.indexOf(r), 1); tr.remove(); calc(); } }, '✕')));
     rows.push(r); body.append(tr); calc();
@@ -330,7 +341,7 @@ async function viewPoView(id) {
     h('div', { class: 'card' }, ivKv([['Supplier', p.supplier_name], ['GSTIN', p.supplier_gstin], ['Date', dmy(p.doc_date)], ['Delivery by', dmy(p.delivery_date)], ['Payment terms', p.payment_terms],
       ['Delivery terms', p.delivery_terms], ['Made by', p.created_by_name], ['Remarks', p.remarks], ['Cancelled', p.cancel_reason ? `${p.cancel_reason}` : ''], ['Closed', p.close_reason || '']])),
     h('div', { class: 'card' }, h('h2', {}, 'Materials'), ivTable(['Material', 'Indent', 'Qty ordered', money ? 'Rate ₹' : null, money ? 'GST %' : null, money ? 'Amount ₹' : null, 'Received', 'Pending', 'Specification'].filter(Boolean),
-      p.lines.map(l => h('tr', {}, h('td', {}, l.material_name), h('td', {}, l.indent_no || ''), h('td', { class: 'num' }, ivQ(l.qty, l.unit)),
+      p.lines.map(l => h('tr', {}, h('td', {}, l.material_name), h('td', {}, l.indent_no || ''), h('td', { class: 'num' }, ivQ(l.qty, l.unit), ivApproxEl(l.material_id, l.qty)),
         money ? h('td', { class: 'num' }, ivNum(l.rate)) : null, money ? h('td', { class: 'num' }, ivNum(l.gst_pct)) : null, money ? h('td', { class: 'num' }, ivNum(l.amount)) : null,
         h('td', { class: 'num' }, ivQ(l.received, l.unit)), h('td', { class: 'num' + (l.pending > 0 ? ' ivwarn' : '') }, ivQ(l.pending, l.unit)), h('td', {}, l.spec)))),
       money ? h('div', { class: 'ivtot', style: 'margin-top:10px' }, h('span', {}, 'Amount ', h('b', {}, '₹ ' + ivNum(p.total))), h('span', {}, 'GST ', h('b', {}, '₹ ' + ivNum(p.gst))), h('span', {}, 'Total ', h('b', {}, '₹ ' + ivNum(p.grand)))) : null),
@@ -388,11 +399,13 @@ function ivGrnBlock(M, opts) {
   const calc = () => {
     const c = ivCatOfMat(st.mid), u = ivMat(st.mid).unit;
     const tot = st.items.reduce((a, r) => a + (Number(r.qty.value) || 0), 0), cnt = st.items.reduce((a, r) => a + (r.qty.value ? (Number(r.cnt ? r.cnt.value : 1) || 1) : 0), 0);
-    totalEl.textContent = `${cnt} ${c.pkg_name.toLowerCase()}${cnt === 1 ? '' : 's'} · ${ivQ(tot, u)}` + (poLine ? ` · pending on PO ${ivQ(poLine.pending, poLine.unit)}` : '');
+    totalEl.textContent = `${ivIsPack(st.mid) ? ivCount(cnt, ivUnit(st.mid)) + ' · ' : ''}${ivQ(tot, u)}` + (poLine ? ` · pending on PO ${ivQ(poLine.pending, poLine.unit)}` : '');
     if (onChange) onChange();
   };
   const pkgFields = () => ivCatOfMat(st.mid).fields.filter(f => f.per === 'pkg');
-  const multi = () => ['Bag', 'Box', 'Bundle', 'Lot'].includes(ivCatOfMat(st.mid).pkg_name);
+  // Rows of bags / boxes can hold many at once (40 bags of 25 kg); rolls are one per row.
+  const multi = () => ivIsPack(st.mid) && ivUnit(st.mid) !== 'Roll' && ivUnit(st.mid) !== 'Spool';
+  const rowName = () => (ivIsPack(st.mid) ? ivUnit(st.mid) : 'Lot');
   const body = h('tbody', {});
   const addItem = (v = {}) => {
     const r = { no: h('input', { value: v.pkg_no ?? '', style: 'width:80px' }), qty: h('input', { type: 'number', step: 'any', min: 0, value: v.qty ?? '', style: 'width:100px', oninput: calc }),
@@ -405,7 +418,7 @@ function ivGrnBlock(M, opts) {
   };
   const renumber = () => st.items.forEach((r, i) => { r.tr.firstChild.textContent = i + 1; });
   const paste = () => {
-    const c = ivCatOfMat(st.mid), cols = [c.pkg_name + ' no.', multi() ? 'Count' : null, 'Qty (' + ivMat(st.mid).unit + ')', ...pkgFields().map(f => f.label + (f.unit ? ` (${f.unit})` : ''))].filter(Boolean);
+    const cols = [rowName() + ' no.', multi() ? 'Count' : null, 'Qty (' + ivMat(st.mid).unit + ')', ...pkgFields().map(f => f.label + (f.unit ? ` (${f.unit})` : ''))].filter(Boolean);
     const ta = h('textarea', { style: 'min-height:200px;font-family:monospace', placeholder: cols.join('\t') });
     const dlg = ivDialog('Paste from Excel', [h('p', { class: 'muted' }, 'Copy the rows from the packing list in Excel, in this column order (no header row needed):'), h('p', {}, h('b', {}, cols.join('  ·  '))), ta,
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => {
@@ -436,11 +449,11 @@ function ivGrnBlock(M, opts) {
       opts.opening ? null : h('label', { class: 'f' }, 'Rate ₹ / ' + ivMat(st.mid).unit, rate), h('label', { class: 'f' }, 'COA copy (PDF / photo)', coaIn, coaInfo), h('label', { class: 'f' }, 'Remarks', rk)),
       Object.keys(last).length ? h('p', { class: 'muted', style: 'font-size:12px;margin:6px 0 0' }, 'Filled from the last receipt of this material — check and change.') : null);
     body.replaceChildren(); st.items = [];
-    ivSet(itemBox, h('div', { class: 'tablewrap', style: 'margin-top:14px' }, h('table', { class: 't ivform' }, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, c.pkg_name + ' no.'),
-      multi() ? h('th', { title: 'How many ' + c.pkg_name.toLowerCase() + 's in this row (e.g. 40 bags of 25 kg in one row)' }, 'Count') : null, h('th', {}, `Qty (${ivMat(st.mid).unit})${multi() ? ' total' : ''}`),
+    ivSet(itemBox, h('div', { class: 'tablewrap', style: 'margin-top:14px' }, h('table', { class: 't ivform' }, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, rowName() + ' no.'),
+      multi() ? h('th', { title: 'How many ' + ivPlural(rowName(), 2) + ' in this row (e.g. 40 bags of 25 kg in one row)' }, 'Count') : null, h('th', {}, `Qty (${ivMat(st.mid).unit})${multi() ? ' total' : ''}`),
       pkgFields().map(f => h('th', {}, f.label + (f.unit ? ` (${f.unit})` : ''))), h('th', {}))), body)));
     addItem();
-    ivSet(foot, h('button', { class: 'btn small ghost', onclick: () => { addItem(); } }, `+ Add ${c.pkg_name.toLowerCase()}`),
+    ivSet(foot, h('button', { class: 'btn small ghost', onclick: () => { addItem(); } }, `+ Add ${rowName().toLowerCase()}`),
       h('button', { class: 'btn small ghost', onclick: () => { for (let i = 0; i < 10; i++) addItem(); } }, '+ 10 rows'),
       h('button', { class: 'btn small ghost', onclick: () => { const lastR = st.items[st.items.length - 1]; if (!lastR) return; const r = addItem({ qty: lastR.qty.value, pkg_count: lastR.cnt ? lastR.cnt.value : 1, attrs: Object.fromEntries(lastR.fields.map(x => [x.f.key, x.get()])) });
         const n = String(lastR.no.value).match(/^(.*?)(\d+)$/); if (n) r.no.value = n[1] + String(Number(n[2]) + 1).padStart(n[2].length, '0'); calc(); } }, 'Copy last row'),
@@ -541,7 +554,7 @@ async function viewGrnView(id) {
         h('td', { class: 'num' }, ivQ(it.qty_in, l.unit)), pk.map(f => h('td', {}, ivFieldText(f, it.attrs[f.key]))), h('td', { class: 'num' }, ivQ(it.balance, l.unit)), qcCell);
     });
     return h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, l.material_name), h('span', { class: 'pill' }, l.category || 'Other'), h('span', { class: 'spacer' }),
-      h('b', {}, `${l.pkgs} ${(l.pkg_name || 'item').toLowerCase()}${l.pkgs === 1 ? '' : 's'} · ${ivQ(l.total, l.unit)}`)),
+      h('b', {}, `${ivIsPack(l.material_id) ? ivCount(l.pkgs, l.pkg_name) + ' · ' : ''}${ivQ(l.total, l.unit)}`)),
       ivKv([['Lot / batch', l.lot_no], ['Mfg date', dmy(l.mfg_date)], ['Expiry', dmy(l.exp_date)], ...l.fields.filter(f => f.per === 'lot').map(f => [f.label, ivFieldText(f, l.attrs[f.key])]),
         ['Rate', l.rate != null && canDo('po_view') ? '₹ ' + ivNum(l.rate) : ''], ['Remarks', l.remarks]]),
       h('div', { class: 'row', style: 'margin:8px 0' }, coa, coaUp, coaOk ? h('label', { class: 'ivinc' }, coaOk, ' COA received and checked') : (l.coa_ok ? h('span', { class: 'pill st-completed' }, 'COA checked') : null)),
@@ -584,18 +597,21 @@ async function viewStock(arg) {
     const term = q.value.toLowerCase();
     const list = rows.filter(r => (!cat.value || r.category_id === Number(cat.value)) && (!term || r.name.toLowerCase().includes(term)) && (!lowOnly.checked || r.low) && (r.available || r.in_qc || r.min_stock != null || !lowOnly.checked));
     const groups = [...new Set(list.map(r => r.category || 'No category'))];
-    ivSet(box, ivTable(['Material', 'Available', 'In QC', 'Count', 'Min stock', ''], groups.flatMap(gn => [h('tr', { class: 'ivgrp' }, h('td', { colspan: 6 }, gn)),
+    const avail = (r) => (ivIsPack(r.material_id)
+      ? [h('b', {}, ivCount(r.units, r.pkg_name)), r.part_units ? h('span', { class: 'muted', style: 'font-size:12px' }, ` (${r.part_units} part used)`) : null, h('div', { class: 'muted', style: 'font-size:12px' }, ivQ(r.available, r.unit))]
+      : [h('b', {}, ivQ(r.available, r.unit)), r.units ? h('div', { class: 'muted', style: 'font-size:12px' }, `${r.units} lot${r.units === 1 ? '' : 's'}`) : null]);
+    ivSet(box, ivTable(['Material', 'Available', 'In QC', 'Counted in', 'Min stock', ''], groups.flatMap(gn => [h('tr', { class: 'ivgrp' }, h('td', { colspan: 6 }, gn)),
       ...list.filter(r => (r.category || 'No category') === gn).map(r => h('tr', { class: r.low ? 'ivlow' : '' },
         h('td', {}, h('a', { href: '#/stock/' + r.material_id }, r.name), r.low ? h('span', { class: 'pill st-cancelled', style: 'text-decoration:none;margin-left:6px' }, 'Low') : null),
-        h('td', { class: 'num' }, h('b', {}, ivQ(r.available, r.unit))), h('td', { class: 'num muted' }, r.in_qc ? ivQ(r.in_qc, r.unit) : ''),
-        h('td', { class: 'num' }, r.item_count ? `${r.item_count} ${(r.pkg_name || 'item').toLowerCase()}${r.item_count === 1 ? '' : 's'}` : ''), h('td', { class: 'num muted' }, r.min_stock != null ? ivQ(r.min_stock, r.unit) : ''),
-        h('td', { class: 'num' }, h('a', { class: 'btn small ghost', href: '#/stock/' + r.material_id }, 'Rolls'))))]), 'No material.'));
+        h('td', { class: 'num' }, r.available || r.units ? avail(r) : h('span', { class: 'muted' }, '0')), h('td', { class: 'num muted' }, r.in_qc ? ivQ(r.in_qc, r.unit) : ''),
+        h('td', { class: 'num muted' }, ivIsPack(r.material_id) ? r.pkg_name + (ivMat(r.material_id).pkg_wt ? ` of ~${ivNum(ivMat(r.material_id).pkg_wt)} ${r.unit}` : '') : r.unit), h('td', { class: 'num muted' }, r.min_stock != null ? ivQ(r.min_stock, r.unit) : ''),
+        h('td', { class: 'num' }, h('a', { class: 'btn small ghost', href: '#/stock/' + r.material_id }, ivIsPack(r.material_id) ? ivPlural(r.pkg_name, 2).replace(/^./, x => x.toUpperCase()) : 'Lots'))))]), 'No material.'));
   };
   const load = async () => { rows = await api('GET', '/api/inv/stock' + (loc.value ? '?location_id=' + loc.value : '')); draw(); };
   const xls = h('button', { class: 'btn ghost' }, '⬇ Excel');
   xls.onclick = () => ivDo(xls, ivErr(), async () => {
     const items = await api('GET', '/api/inv/items?status=in_stock' + (loc.value ? '&location_id=' + loc.value : ''));
-    await ivExcel(`RM stock ${dmy(today())}.xlsx`, [['Summary', [['Category', 'Material', 'Unit', 'Available', 'In QC', 'Count', 'Min stock'], ...rows.filter(r => r.available || r.in_qc).map(r => [r.category, r.name, r.unit, r.available, r.in_qc, r.item_count, r.min_stock])]],
+    await ivExcel(`RM stock ${dmy(today())}.xlsx`, [['Summary', [['Category', 'Material', 'Unit', 'Available', 'In QC', 'Counted in', 'Count available', 'Part used', 'Min stock'], ...rows.filter(r => r.available || r.in_qc).map(r => [r.category, r.name, r.unit, r.available, r.in_qc, r.pkg_name, r.units, r.part_units, r.min_stock])]],
       ['Roll-wise', [['Code', 'Material', 'Lot', 'Roll/Bag/Box no.', 'Supplier', 'GRN', 'Received', 'Location', 'QC', 'Balance', 'Unit', 'Details'],
         ...items.map(i => { const c = ivCatOfMat(i.material_id); return [i.code, i.material_name, i.lot_no, i.pkg_no, i.supplier_name, i.grn_no, i.grn_date, i.location_name, i.qc_status, i.balance, i.unit, [ivAttrsText(c.fields, i.lot_attrs, 'lot'), ivAttrsText(c.fields, i.attrs, 'pkg')].filter(Boolean).join(' · ')]; })]]]);
   });
@@ -606,7 +622,7 @@ async function viewStock(arg) {
   await load();
 }
 async function viewStockMat(mid) {
-  const M = await ivMeta(); const m = ivMat(mid), c = ivCatOfMat(mid);
+  const M = await ivMeta(); const m = ivMat(mid), c = ivCatOfMat(mid), U = ivUnit(mid), pack = ivIsPack(mid);
   const st = ivSelect([['available', 'Available (QC accepted)'], ['in_stock', 'All in stock (incl. QC)'], ['all', 'Everything, incl. used up']], 'available', null, () => load());
   const box = h('div', {}), sel = new Set();
   const keyLot = c.fields.filter(f => f.per === 'lot' && ['gsm', 'width', 'grade', 'type', 'nw_type', 'glue_type', 'dtex', 'brand'].includes(f.key));
@@ -614,15 +630,18 @@ async function viewStockMat(mid) {
     const rows = await api('GET', `/api/inv/items?material_id=${mid}&status=${st.value}`);
     sel.clear();
     const tot = rows.reduce((a, r) => a + r.balance, 0);
-    ivSet(box, ivTable(['', 'Code', c.pkg_name + ' no.', 'Lot', ...keyLot.map(f => f.label), 'Supplier', 'Received', 'Age (days)', 'Location', 'QC', 'Balance'], rows.map(r => h('tr', {},
+    ivSet(box, ivTable(['', 'Code', (pack ? U : 'Lot') + ' no.', 'Lot', ...keyLot.map(f => f.label), 'Supplier', 'Received', 'Age (days)', 'Location', 'QC', 'Balance'], rows.map(r => h('tr', {},
       h('td', {}, h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? sel.add(r.id) : sel.delete(r.id)) })),
       h('td', {}, h('a', { href: '#/item/' + r.id }, r.code)), h('td', {}, r.pkg_no, Number(r.pkg_count) !== 1 ? h('span', { class: 'muted' }, ` (${ivNum(r.pkg_count)})`) : null), h('td', {}, r.lot_no),
       keyLot.map(f => h('td', {}, ivFieldText(f, r.lot_attrs[f.key]))), h('td', {}, r.supplier_name), h('td', {}, dmy(r.grn_date)),
       h('td', { class: 'num' }, r.grn_date ? Math.round((Date.parse(today()) - Date.parse(r.grn_date)) / 864e5) : ''), h('td', {}, r.location_name), h('td', {}, ivPill(r.qc_status)),
-      h('td', { class: 'num' }, h('b', {}, ivQ(r.balance, m.unit))))).concat(rows.length ? [h('tr', { class: 'dttot' }, h('td', { colspan: 8 + keyLot.length }, `${rows.length} ${c.pkg_name.toLowerCase()}s`), h('td', { class: 'num' }, ivQ(tot, m.unit)))] : []),
+      h('td', { class: 'num' }, h('b', {}, ivQ(r.balance, m.unit)), pack && r.balance > 0 ? h('div', { class: 'muted', style: 'font-size:11px' },
+        Number(r.pkg_count) !== 1 || r.pkgs_left < 0.995 ? `${ivCount(r.pkgs_left, U)}${r.pkgs_left % 1 > 0.005 ? ' (part)' : ''}` : '') : null))).concat(rows.length ? [h('tr', { class: 'dttot' },
+        h('td', { colspan: 8 + keyLot.length }, pack ? `${ivCount(rows.reduce((a, r) => a + Math.ceil(r.pkgs_left - 1e-6), 0), U)}${rows.some(r => r.pkgs_left % 1 > 0.005) ? `, ${rows.filter(r => r.pkgs_left % 1 > 0.005).length} part used` : ''}` : `${rows.length} lots`),
+        h('td', { class: 'num' }, ivQ(tot, m.unit)))] : []),
     'Nothing in stock.'));
   };
-  render(ivBack('#/stock', 'RM stock'), ivHead(m.name, `${c.name} · stock in ${m.unit}. Tick rows to print labels.`,
+  render(ivBack('#/stock', 'RM stock'), ivHead(m.name, `${c.name} · counted in ${pack ? ivPlural(U, 2) : m.unit}, weighed in ${m.unit}. Tick rows to print labels.`,
       h('button', { class: 'btn ghost', onclick: () => { if (!sel.size) return toast('Tick the rows first', true); ivPrint('labels', 0, '&items=' + [...sel].join(',')); } }, 'Print labels'),
       canDo('stock_move') ? h('a', { class: 'btn ghost', href: '#/smove-new/adjust-' + mid }, 'Physical count') : null),
     h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('div', { style: 'width:260px' }, st)), box));
@@ -637,7 +656,7 @@ async function viewItem(id) {
   let run = 0;
   render(ivBack('#/stock/' + i.material_id, i.material_name), ivHead(`${i.code}`, `${i.material_name} · ${i.category || ''}`, ivPill(i.qc_status),
       h('button', { class: 'btn ghost', onclick: () => ivPrint('labels', 0, '&items=' + i.id) }, 'Print label')),
-    h('div', { class: 'kpirow' }, h('div', { class: 'kpi' }, h('span', {}, 'Balance'), h('b', {}, ivQ(i.balance, i.unit)), h('small', {}, `received ${ivQ(i.qty_in, i.unit)}`)),
+    h('div', { class: 'kpirow' }, h('div', { class: 'kpi' }, h('span', {}, 'Balance'), h('b', {}, ivQ(i.balance, i.unit)), h('small', {}, `${ivIsPack(i.material_id) ? ivCount(i.pkgs_left, i.pkg_name) + ' left · ' : ''}received ${ivQ(i.qty_in, i.unit)}${ivIsPack(i.material_id) ? ' in ' + ivCount(Number(i.pkg_count) || 1, i.pkg_name) : ''}`)),
       h('div', { class: 'kpi' }, h('span', {}, 'Location'), h('b', { style: 'font-size:20px' }, i.location_name || '—'), h('small', {}, i.parent_code ? 'part of ' + i.parent_code : ''))),
     h('div', { class: 'card' }, ivKv([[i.pkg_name + ' no.', i.pkg_no], ['Count', Number(i.pkg_count) !== 1 ? ivNum(i.pkg_count) : ''], ['Lot / batch', i.lot_no], ['Supplier', i.supplier_name],
       [i.grn_kind === 'opening' ? 'Opening entry' : 'GRN', i.grn_no], ['Received', dmy(i.grn_date)], ['Invoice', i.invoice_no], ['Mfg date', dmy(i.mfg_date)], ['Expiry', dmy(i.exp_date)],
@@ -673,7 +692,7 @@ async function viewPreg() {
     }
     const lots = new Map();
     for (const r of data) { if (!lots.has(r.grn_line_id)) lots.set(r.grn_line_id, { ...r, n: 0, qty: 0, acc: 0, rej: 0, bal: 0 }); const x = lots.get(r.grn_line_id); x.n += Number(r.pkg_count) || 1; x.qty += r.qty_in; x.bal += r.balance; if (r.qc_status === 'accepted') x.acc += r.qty_in; if (r.qc_status === 'rejected') x.rej += r.qty_in; }
-    cols = [...base, [(c ? c.pkg_name : 'Roll') + 's', r => r.n], ['Qty received', r => +r.qty.toFixed(3)], ['Accepted', r => +r.acc.toFixed(3)], ['Rejected', r => +r.rej.toFixed(3)], ['Unit', r => r.unit],
+    cols = [...base, [c ? ivPlural(c.pkg_name, 2).replace(/^./, x => x.toUpperCase()) : 'Count', r => r.n], ['Qty received', r => +r.qty.toFixed(3)], ['Accepted', r => +r.acc.toFixed(3)], ['Rejected', r => +r.rej.toFixed(3)], ['Unit', r => r.unit],
       ...(canDo('po_view') ? [['Rate', r => r.rate], ['Amount', r => (r.rate ? +(r.acc * r.rate).toFixed(2) : '')]] : []), ['Balance', r => +r.bal.toFixed(3)], ['COA', r => (r.coa_ok ? 'Yes' : '')]];
     return [...lots.values()];
   };
@@ -790,9 +809,15 @@ async function viewInvMasters(tab) {
     content = [h('div', { class: 'card' }, h('h2', {}, 'Add material'), h('div', { class: 'row' }, h('div', { style: 'flex:1;min-width:220px' }, nn), h('div', { style: 'width:100px' }, nu), h('div', { style: 'width:240px' }, nc),
       saveBtn(async () => { await api('POST', '/api/inv/materials', { name: nn.value, unit: nu.value, category_id: nc.value }); route(); }, 'Add')),
       h('p', { class: 'muted', style: 'font-size:13px;margin-bottom:0' }, 'Names and units are also kept under Masters & admin → Materials (the same list used by the BOM).')),
-      h('div', { class: 'card' }, ivTable(['Material', 'Unit', 'RM category', 'Minimum stock', ''], M.materials.filter(m => m.active).map(m => {
-        const c = ivSelect(cats, m.category_id || '', '— none —'), mn = h('input', { type: 'number', step: 'any', min: 0, value: m.min_stock ?? '', style: 'width:120px' });
-        return h('tr', {}, h('td', {}, m.name), h('td', {}, m.unit), h('td', { style: 'width:260px' }, c), h('td', {}, mn), h('td', {}, saveBtn(() => api('PUT', '/api/inv/materials/' + m.id, { category_id: c.value, min_stock: mn.value }))));
+      h('div', { class: 'card' }, h('p', { class: 'muted', style: 'margin-top:0;font-size:13px' }, 'Weight (kg) stays the unit for BOM, indents, POs and issue slips. "Counted in" is how stock is counted on the GRN, labels and stock screens (rolls, bags, boxes …); blank = the category’s unit. "Qty in one" (e.g. 25 kg in a SAP bag, 400 kg in a roll) works out about how many rolls / bags an indent or PO is.'),
+        ivTable(['Material', 'Unit', 'RM category', 'Counted in', 'Qty in one', 'Minimum stock', ''], M.materials.filter(m => m.active).map(m => {
+        const c = ivSelect(cats, m.category_id || '', '— none —'), mn = h('input', { type: 'number', step: 'any', min: 0, value: m.min_stock ?? '', style: 'width:110px' });
+        const catUnit = () => (M.categories.find(x => x.id === Number(c.value)) || {}).pkg_name || 'Lot';
+        const su = ivSelect((M.stock_units || []).map(u => [u, u]), m.stock_unit || '', `As category (${catUnit()})`);
+        c.addEventListener('change', () => { su.options[0].textContent = `As category (${catUnit()})`; });
+        const wt = h('input', { type: 'number', step: 'any', min: 0, value: m.pkg_wt ?? '', style: 'width:90px', placeholder: m.unit });
+        return h('tr', {}, h('td', {}, m.name), h('td', {}, m.unit), h('td', { style: 'width:230px' }, c), h('td', { style: 'width:190px' }, su), h('td', { style: 'white-space:nowrap' }, wt, ' ', h('span', { class: 'muted' }, m.unit)), h('td', {}, mn),
+          h('td', {}, saveBtn(async () => { await api('PUT', '/api/inv/materials/' + m.id, { category_id: c.value, min_stock: mn.value, stock_unit: su.value, pkg_wt: wt.value }); IV.meta = null; })));
       })))];
   } else if (tab === 'categories') {
     const cur = M.categories.find(c => 'cat-' + c.id === location.hash.split('/')[2]) || null;
@@ -864,10 +889,10 @@ function invRollPick(line, lotInput, qtyInput, type, orderId) {
     const total = () => { tot.textContent = ivNum(list.filter(x => x.cb.checked).reduce((a, x) => a + (Number(x.q.value) || 0), 0), 3) + ' ' + line.unit; };
     const c = IV.meta ? ivCatOfMat(line.material_id) : null;
     const dlg = ivDialog(`${line.material_name} — ${type === 'issue' ? 'rolls in stock' : 'rolls taken by this order'}`, [
-      rows.length ? ivTable(['', 'Code', 'No.', 'Lot', type === 'issue' ? 'Details' : null, type === 'issue' ? 'Location' : null, type === 'issue' ? 'Balance' : 'Not yet returned', type === 'issue' ? 'Qty to issue' : 'Qty coming back'].filter(Boolean),
+      rows.length ? ivTable(['', 'Code', 'No.', 'Lot', type === 'issue' ? 'Details' : null, type === 'issue' ? 'Location' : null, type === 'issue' ? 'Balance' : 'Not yet returned', type === 'issue' && IV.meta && ivIsPack(line.material_id) ? 'Left' : null, type === 'issue' ? 'Qty to issue' : 'Qty coming back'].filter(Boolean),
         list.map(x => h('tr', {}, h('td', {}, x.cb), h('td', {}, x.r.code), h('td', {}, x.r.pkg_no), h('td', {}, x.r.lot_no),
           type === 'issue' ? h('td', { class: 'muted', style: 'font-size:12px' }, c ? ivAttrsText(c.fields.filter(f => ['gsm', 'width', 'grade', 'glue_type', 'dtex'].includes(f.key)), x.r.lot_attrs) : '') : null,
-          type === 'issue' ? h('td', {}, x.r.location_name) : null, h('td', { class: 'num' }, ivQ(x.r.balance, line.unit)), h('td', {}, x.q))))
+          type === 'issue' ? h('td', {}, x.r.location_name) : null, h('td', { class: 'num' }, ivQ(x.r.balance, line.unit)), type === 'issue' && IV.meta && ivIsPack(line.material_id) ? h('td', { class: 'num muted' }, ivCount(x.r.pkgs_left, ivUnit(line.material_id))) : null, h('td', {}, x.q))))
         : h('p', { class: 'muted' }, type === 'issue' ? 'No QC-accepted stock of this material. Enter the GRN / opening stock first, or type the roll no. by hand.' : 'No stock rolls were issued to this order for this material.'),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('span', {}, 'Total '), tot, h('span', { class: 'spacer' }),
         h('button', { class: 'btn', onclick: () => {

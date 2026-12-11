@@ -84,6 +84,10 @@ const GUESS = [[/magic/i, 'Magic Tape'], [/hook/i, 'Hook'], [/hot ?melt|glue|adh
   [/poly ?bag|carton|master bag|release paper|label|box/i, 'Packing material']];
 const SEED_LOCATIONS = [['RM Store', 'rm', 1], ['Production floor', 'rm', 2], ['FG Store', 'fg', 3], ['Godown No. 14', 'fg', 4]];
 const FIELD_TYPES = ['text', 'number', 'date', 'select', 'multi', 'yesno'];
+// Units a material can be counted in. Blank = the unit of its RM category.
+const STOCK_UNITS = ['Roll', 'Bag', 'Box', 'Bundle', 'Carton', 'Drum', 'Spool', 'Pcs', 'Kg'];
+// The unit a material is counted in, in SQL (m = materials, c = rm_categories).
+const PU = "COALESCE(NULLIF(m.stock_unit, ''), c.pkg_name, 'Lot')";
 
 function register(app, deps) {
   const { db, auth, need, wrap, bad, log, str, isDate, now, todayIST, nextNo, qty, round3, can } = deps;
@@ -115,7 +119,7 @@ function register(app, deps) {
 
   // ---------- helpers ----------
   async function categoryOf(q, materialId) {
-    const m = await q.get('SELECT m.*, c.name AS category, c.pkg_name, c.fields, c.show_mfg, c.show_exp FROM materials m LEFT JOIN rm_categories c ON c.id = m.category_id WHERE m.id = ?', [materialId]);
+    const m = await q.get(`SELECT m.*, c.name AS category, ${PU} AS pkg_name, c.fields, c.show_mfg, c.show_exp FROM materials m LEFT JOIN rm_categories c ON c.id = m.category_id WHERE m.id = ?`, [materialId]);
     if (!m) throw bad('Unknown material');
     m.fieldList = J(m.fields, []);
     return m;
@@ -149,6 +153,8 @@ function register(app, deps) {
     [item, round3(q), type, refId, refNo, date, note, user ? user.id : null, now()]);
   const balanceOf = async (q, itemId) => round3(Number((await q.get('SELECT COALESCE(SUM(qty), 0) AS b FROM rm_ledger WHERE stock_item_id = ?', [itemId])).b) || 0);
   const BAL = '(SELECT COALESCE(SUM(l.qty), 0) FROM rm_ledger l WHERE l.stock_item_id = i.id)';
+  // Rolls / bags / boxes left in one stock item: its count × the share of its weight still there (e.g. 40 bags, 925 of 1000 kg → 37).
+  const pkgsLeft = (it, bal) => { const n = Number(it.pkg_count) || 1, q = Number(it.qty_in) || 0; return q > 0 ? Math.round(n * Math.max(bal, 0) / q * 100) / 100 : 0; };
 
   // ================= Masters =================
   app.get('/api/inv/meta', auth, wrap(async (req, res) => {
@@ -156,7 +162,8 @@ function register(app, deps) {
       categories: (await db.all('SELECT * FROM rm_categories ORDER BY sort, name')).map(c => ({ ...c, fields: J(c.fields, []) })),
       locations: await db.all('SELECT * FROM inv_locations ORDER BY active DESC, sort, name'),
       suppliers: await db.all('SELECT id, name, gstin, active FROM suppliers ORDER BY active DESC, name'),
-      materials: await db.all('SELECT id, name, unit, category_id, min_stock, active FROM materials ORDER BY active DESC, name'),
+      materials: await db.all('SELECT id, name, unit, category_id, min_stock, stock_unit, pkg_wt, active FROM materials ORDER BY active DESC, name'),
+      stock_units: STOCK_UNITS,
       skus: await db.all(`SELECT k.id, k.code, k.brand, p.name AS product_name, p.size FROM skus k LEFT JOIN products p ON p.id = k.product_id WHERE k.active = 1 ORDER BY k.code`),
       settings: { issue_from_stock: await setting('inv_issue_from_stock', '0'), po_terms: await setting('inv_po_terms') },
     });
@@ -272,8 +279,11 @@ function register(app, deps) {
     if (!m) return res.status(404).json({ error: 'Not found' });
     const cat = 'category_id' in req.body ? id(req.body.category_id) : m.category_id;
     const min = 'min_stock' in req.body ? qty(req.body.min_stock, 'Minimum stock') : m.min_stock;
-    await db.run('UPDATE materials SET category_id = ?, min_stock = ? WHERE id = ?', [cat, min, m.id]);
-    await log(db, req.user, 'material_changed', `${m.name}: category / minimum stock`);
+    const su = 'stock_unit' in req.body ? str(req.body.stock_unit, 20) : m.stock_unit;
+    if (su && !STOCK_UNITS.includes(su)) throw bad('Counted in: choose from the list');
+    const wt = 'pkg_wt' in req.body ? qty(req.body.pkg_wt, 'Weight of one') : m.pkg_wt;
+    await db.run('UPDATE materials SET category_id = ?, min_stock = ?, stock_unit = ?, pkg_wt = ? WHERE id = ?', [cat, min, su || '', wt, m.id]);
+    await log(db, req.user, 'material_changed', `${m.name}: category, counted in ${su || 'category unit'}${wt ? `, ${wt} ${m.unit} each` : ''}, minimum stock ${min ?? '—'}`);
     res.json({ ok: true });
   }));
 
@@ -400,7 +410,7 @@ function register(app, deps) {
   async function poFull(q, pid) {
     const p = await q.get('SELECT p.*, s.name AS supplier_name, s.gstin AS supplier_gstin, s.address AS supplier_address, s.phone AS supplier_phone, s.contact AS supplier_contact FROM purchase_orders p JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?', [pid]);
     if (!p) return null;
-    p.lines = await q.all(`SELECT pl.*, m.name AS material_name, i.doc_no AS indent_no FROM po_lines pl JOIN materials m ON m.id = pl.material_id
+    p.lines = await q.all(`SELECT pl.*, m.name AS material_name, m.pkg_wt, ${PU} AS pkg_name, i.doc_no AS indent_no FROM po_lines pl JOIN materials m ON m.id = pl.material_id LEFT JOIN rm_categories c ON c.id = m.category_id
       LEFT JOIN indent_lines il ON il.id = pl.indent_line_id LEFT JOIN indents i ON i.id = il.indent_id WHERE pl.po_id = ? ORDER BY pl.id`, [pid]);
     let total = 0, gst = 0, anyRecv = false, allRecv = true;
     for (const l of p.lines) {
@@ -532,7 +542,7 @@ function register(app, deps) {
     const g = await q.get(`SELECT g.*, s.name AS supplier_name, p.doc_no AS po_no, l.name AS location_name FROM grns g LEFT JOIN suppliers s ON s.id = g.supplier_id
       LEFT JOIN purchase_orders p ON p.id = g.po_id LEFT JOIN inv_locations l ON l.id = g.location_id WHERE g.id = ?`, [gid]);
     if (!g) return null;
-    g.lines = await q.all(`SELECT gl.*, m.name AS material_name, m.unit AS m_unit, c.id AS category_id, c.name AS category, c.pkg_name, c.fields, c.show_mfg, c.show_exp, f.name AS coa_name
+    g.lines = await q.all(`SELECT gl.*, m.name AS material_name, m.unit AS m_unit, c.id AS category_id, c.name AS category, ${PU} AS pkg_name, c.fields, c.show_mfg, c.show_exp, f.name AS coa_name
       FROM grn_lines gl JOIN materials m ON m.id = gl.material_id LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN inv_files f ON f.id = gl.coa_file_id WHERE gl.grn_id = ? ORDER BY gl.id`, [gid]);
     for (const l of g.lines) {
       l.attrs = J(l.attrs, {}); l.fields = J(l.fields, []);
@@ -708,15 +718,24 @@ function register(app, deps) {
   // ================= Stock =================
   app.get('/api/inv/stock', auth, needAny('stock_view', 'stock_move'), wrap(async (req, res) => {
     const loc = id(req.query.location_id);
-    const rows = await db.all(`SELECT m.id AS material_id, m.name, m.unit, m.min_stock, m.category_id, c.name AS category, c.pkg_name,
+    const rows = await db.all(`SELECT m.id AS material_id, m.name, m.unit, m.min_stock, m.pkg_wt, m.category_id, c.name AS category, ${PU} AS pkg_name,
         COALESCE(SUM(CASE WHEN i.qc_status = 'accepted' THEN b.bal ELSE 0 END), 0) AS available,
         COALESCE(SUM(CASE WHEN i.qc_status IN ('pending','hold') THEN b.bal ELSE 0 END), 0) AS in_qc,
         COUNT(CASE WHEN i.qc_status = 'accepted' AND b.bal > 0.0005 THEN 1 END) AS item_count
       FROM materials m LEFT JOIN rm_categories c ON c.id = m.category_id
       LEFT JOIN stock_items i ON i.material_id = m.id ${loc ? 'AND i.location_id = ' + loc : ''}
       LEFT JOIN (SELECT stock_item_id, SUM(qty) AS bal FROM rm_ledger GROUP BY stock_item_id) b ON b.stock_item_id = i.id
-      WHERE m.active = 1 GROUP BY m.id, m.name, m.unit, m.min_stock, m.category_id, c.name, c.pkg_name, c.sort ORDER BY c.sort, m.name`);
+      WHERE m.active = 1 GROUP BY m.id, m.name, m.unit, m.min_stock, m.pkg_wt, m.stock_unit, m.category_id, c.name, c.pkg_name, c.sort ORDER BY c.sort, m.name`);
+    // How many rolls / bags / boxes are left: a part-used roll counts as one, and is also counted as "part".
+    const cnt = new Map();
+    for (const it of await db.all(`SELECT i.material_id, i.pkg_count, i.qty_in, ${BAL} AS bal FROM stock_items i
+        WHERE i.qc_status = 'accepted' ${loc ? 'AND i.location_id = ' + loc : ''} AND ${BAL} > 0.0005`)) {
+      const left = pkgsLeft(it, Number(it.bal)), c = cnt.get(it.material_id) || { units: 0, part: 0 };
+      c.units += Math.ceil(left - 1e-6); if (Math.abs(left - Math.round(left)) > 0.01) c.part += 1;
+      cnt.set(it.material_id, c);
+    }
     res.json(rows.map(r => ({ ...r, available: round3(Number(r.available) || 0), in_qc: round3(Number(r.in_qc) || 0), item_count: Number(r.item_count) || 0,
+      units: (cnt.get(r.material_id) || {}).units || 0, part_units: (cnt.get(r.material_id) || {}).part || 0,
       low: r.min_stock != null && (Number(r.available) || 0) < r.min_stock })));
   }));
   // Rolls / bags / boxes with their balance.
@@ -735,16 +754,16 @@ function register(app, deps) {
       FROM stock_items i JOIN materials m ON m.id = i.material_id LEFT JOIN grn_lines gl ON gl.id = i.grn_line_id LEFT JOIN grns g ON g.id = i.grn_id
       LEFT JOIN suppliers s ON s.id = i.supplier_id LEFT JOIN inv_locations l ON l.id = i.location_id
       WHERE ${where.join(' AND ')} AND i.qc_status != 'cancelled' ORDER BY i.id LIMIT 2000`, p);
-    res.json(rows.map(r => ({ ...r, balance: round3(Number(r.balance) || 0), attrs: J(r.attrs, {}), lot_attrs: J(r.lot_attrs, {}) })));
+    res.json(rows.map(r => ({ ...r, balance: round3(Number(r.balance) || 0), pkgs_left: pkgsLeft(r, Number(r.balance) || 0), attrs: J(r.attrs, {}), lot_attrs: J(r.lot_attrs, {}) })));
   }));
   app.get('/api/inv/items/:id', auth, needAny('stock_view', 'stock_move', 'issue', 'qc'), wrap(async (req, res) => {
-    const i = await db.get(`SELECT i.*, ${BAL} AS balance, m.name AS material_name, m.unit, c.name AS category, c.pkg_name, c.fields, gl.lot_no, gl.attrs AS lot_attrs, gl.mfg_date, gl.exp_date,
+    const i = await db.get(`SELECT i.*, ${BAL} AS balance, m.name AS material_name, m.unit, c.name AS category, ${PU} AS pkg_name, c.fields, gl.lot_no, gl.attrs AS lot_attrs, gl.mfg_date, gl.exp_date,
         gl.coa_file_id, g.doc_no AS grn_no, g.kind AS grn_kind, g.doc_date AS grn_date, g.invoice_no, s.name AS supplier_name, l.name AS location_name, pi.code AS parent_code
       FROM stock_items i JOIN materials m ON m.id = i.material_id LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN grn_lines gl ON gl.id = i.grn_line_id
       LEFT JOIN grns g ON g.id = i.grn_id LEFT JOIN suppliers s ON s.id = i.supplier_id LEFT JOIN inv_locations l ON l.id = i.location_id
       LEFT JOIN stock_items pi ON pi.id = i.parent_id WHERE i.id = ?`, [id(req.params.id)]);
     if (!i) return res.status(404).json({ error: 'Not found' });
-    i.balance = round3(Number(i.balance) || 0); i.attrs = J(i.attrs, {}); i.lot_attrs = J(i.lot_attrs, {}); i.fields = J(i.fields, []);
+    i.balance = round3(Number(i.balance) || 0); i.pkgs_left = pkgsLeft(i, i.balance); i.attrs = J(i.attrs, {}); i.lot_attrs = J(i.lot_attrs, {}); i.fields = J(i.fields, []);
     i.ledger = await db.all('SELECT * FROM rm_ledger WHERE stock_item_id = ? ORDER BY id', [i.id]);
     // Issue / return slips: show the production order too.
     for (const l of i.ledger) if (l.ref_type === 'rm_issue' || l.ref_type === 'rm_return') {
@@ -778,11 +797,11 @@ function register(app, deps) {
     const rows = await db.all(`SELECT i.id, i.code, i.pkg_no, i.pkg_count, i.qty_in, i.attrs, i.qc_status, i.qc_note, ${BAL} AS balance,
         gl.id AS grn_line_id, gl.lot_no, gl.attrs AS lot_attrs, gl.mfg_date, gl.exp_date, gl.rate, gl.coa_ok, gl.coa_file_id,
         g.doc_no AS grn_no, g.doc_date AS grn_date, g.invoice_no, g.invoice_date, p.doc_no AS po_no, s.name AS supplier_name,
-        m.name AS material_name, m.unit, m.category_id, c.name AS category, c.pkg_name
+        m.name AS material_name, m.unit, m.category_id, c.name AS category, ${PU} AS pkg_name
       FROM stock_items i JOIN grns g ON g.id = i.grn_id JOIN grn_lines gl ON gl.id = i.grn_line_id JOIN materials m ON m.id = i.material_id
       LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN suppliers s ON s.id = g.supplier_id LEFT JOIN purchase_orders p ON p.id = g.po_id
       WHERE ${where.join(' AND ')} AND i.parent_id IS NULL ORDER BY g.doc_date, g.id, gl.id, i.id LIMIT 5000`, p);
-    res.json(rows.map(r => ({ ...r, balance: round3(Number(r.balance) || 0), attrs: J(r.attrs, {}), lot_attrs: J(r.lot_attrs, {}) })));
+    res.json(rows.map(r => ({ ...r, balance: round3(Number(r.balance) || 0), pkgs_left: pkgsLeft(r, Number(r.balance) || 0), attrs: J(r.attrs, {}), lot_attrs: J(r.lot_attrs, {}) })));
   }));
 
   // ================= Transfers and adjustments =================
@@ -946,7 +965,7 @@ function register(app, deps) {
     const rows = await db.all(`SELECT i.id, i.code, i.pkg_no, i.pkg_count, i.qty_in, i.attrs, gl.lot_no, gl.attrs AS lot_attrs, g.doc_date AS grn_date, l.name AS location_name, ${BAL} AS balance
       FROM stock_items i LEFT JOIN grn_lines gl ON gl.id = i.grn_line_id LEFT JOIN grns g ON g.id = i.grn_id LEFT JOIN inv_locations l ON l.id = i.location_id
       WHERE i.material_id = ? AND i.qc_status = 'accepted' AND ${BAL} > 0.0005 ORDER BY g.doc_date, i.id`, [mid]);
-    res.json(rows.map(r => ({ ...r, balance: round3(Number(r.balance)), attrs: J(r.attrs, {}), lot_attrs: J(r.lot_attrs, {}) })));
+    res.json(rows.map(r => ({ ...r, balance: round3(Number(r.balance)), pkgs_left: pkgsLeft(r, Number(r.balance)), attrs: J(r.attrs, {}), lot_attrs: J(r.lot_attrs, {}) })));
   }));
 
   // Dashboard numbers
