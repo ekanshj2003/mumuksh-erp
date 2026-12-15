@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Purchase order</title>
+<link rel="icon" href="/icons/favicon-32.png">
+<link rel="stylesheet" href="/print.css">
+<style>
+  .pty { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin-top: 1.5mm; }
+  .pty > div { border: 1px solid var(--grid); font-size: 9.5px; line-height: 1.45; }
+  .pty .hd { background: var(--tint); color: var(--navy); font-weight: 700; padding: 3px 7px; border-bottom: 1px solid var(--grid); }
+  .pty .bd { padding: 4px 7px; white-space: pre-line; }
+  .row2 { display: flex; gap: 4mm; align-items: flex-start; margin-top: 2mm; }
+  .terms { flex: 1; font-size: 9px; color: #333; white-space: pre-wrap; border: 1px solid var(--grid); padding: 6px 8px; min-height: 22mm; }
+  .totals { width: 70mm; border-collapse: collapse; font-size: 10px; }
+  .totals td { border: 1px solid var(--grid); padding: 3px 7px; } .totals td:last-child { text-align: right; font-weight: 700; }
+  .totals tr:last-child td { background: var(--net); color: var(--navy); font-size: 11px; }
+  .meta td:last-child { white-space: nowrap; }
+  .rev { border: 2px solid #5b2a86; color: #5b2a86; font-weight: 700; text-align: center; padding: 3px; margin-top: 2mm; font-size: 11px; }
+  table.m td.sm { font-size: 8.5px; color: #333; }
+  tr, .pty, .row2 { page-break-inside: avoid; break-inside: avoid; }
+</style>
+</head>
+<body>
+<div class="bar"><button onclick="window.print()">Print</button><a href="javascript:history.back()">Back</a></div>
+<div class="page" id="page"><p style="text-align:center;color:#888">Loading…</p></div>
+<script>
+'use strict';
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v);
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+const num = (n, d = 3) => (n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: d }));
+const money = (n) => (n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const dmy = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : '');
+const short = (v) => String(v ?? '').replace(/\s*\((hydrophobic|hydrophilic)\)/i, '');
+const get = (u) => fetch(u, { credentials: 'same-origin' }).then(r => { if (r.status === 401) location.href = '/'; if (!r.ok) return r.json().then(j => { throw new Error(j.error || 'Not found'); }); return r.json(); });
+const td = (v, cls) => h('td', { class: cls || '' }, v ?? '');
+
+(async () => {
+  const qs = new URLSearchParams(location.search), pid = qs.get('id'), rev = qs.get('rev');
+  const page = document.getElementById('page');
+  try {
+    const [st, meta, cur] = await Promise.all([get('/api/settings'), get('/api/po/meta'), get('/api/po/' + pid)]);
+    const p = rev !== null && rev !== '' ? await get(`/api/po/${pid}/revision/${rev}`) : cur;
+    document.title = p.doc_no + (p.revision ? ` Rev ${p.revision}` : '');
+    const C = p.currency && p.currency !== 'INR' ? p.currency : '₹';
+    const cats = meta.categories;
+    const catOf = (l) => cats.find(c => c.id === l.category_id) || { po_cols: [], po_fields: [], name: '' };
+    const colsOf = (c) => c.po_cols.map(k => c.po_fields.find(f => f.key === k)).filter(Boolean);
+    // The columns follow the materials on the PO: every item column of each RM category on it (each once),
+    // plus Description / Material no. when a line has them. A column that does not apply to a line shows "—".
+    const pick = (l) => ({ cat: catOf(l), desc: !!l.item_text, code: !!l.item_code });
+    const cols = (() => { const out = [], seen = new Set(); const push = (f) => { if (f && !seen.has(f.key)) { seen.add(f.key); out.push(f); } };
+      for (const x of p.lines.map(pick)) { const cc = colsOf(x.cat); if (x.desc && !cc.some(f => f.key === '_desc')) push(x.cat.po_fields.find(f => f.key === '_desc')); cc.forEach(push);
+        if (x.code && !cc.some(f => f.key === '_code')) push(x.cat.po_fields.find(f => f.key === '_code')); }
+      return [...out.filter(f => f.key === '_desc'), ...out.filter(f => !f.pseudo), ...out.filter(f => f.key === '_code')]; })();
+    const colHead = (f) => (f.key === 'treatment' ? 'HI / HO' : f.key === 'nw_type' ? 'Structure' : f.label) + (f.unit ? ` (${f.unit})` : '');
+    const colVal = (l, f) => { const c = catOf(l); const own = c.po_cols.includes(f.key) || (f.key === '_desc' && l.item_text) || (f.key === '_code' && l.item_code);
+      if (!own) return '—'; const v = f.key === '_desc' ? l.item_text : f.key === '_code' ? l.item_code : l.attrs ? l.attrs[f.key] : '';
+      return v === undefined || v === null || v === '' ? '' : f.type === 'number' ? num(v) : short(v); };
+    const detText = (l) => { const c = catOf(l); return [l.item_text, colsOf(c).filter(f => !f.pseudo).map(f => { const v = l.attrs && l.attrs[f.key]; if (v === undefined || v === '' || v === null) return '';
+      return f.key === 'gsm' ? `${v} GSM` : f.unit ? `${v} ${f.unit}` : short(v); }).filter(Boolean).join(' · ')].filter(Boolean).join(' · '); };
+    // Non Woven-type materials print by their category (as on the old POs: "Non Woven" + GSM / width …); others by the material's own name.
+    const nameOf = (l) => (catOf(l).po_fields.some(f => f.key === 'gsm') ? l.category_name : l.material_name) + (l.is_sample ? ' (sample)' : '');
+    const showRolls = p.lines.some(l => l.pkg_wt && !l.is_sample);
+    const rateHead = p.lines.every(l => l.rate_unit === 'Ton' || l.is_sample) ? `Rate ${C} / ton` : p.lines.every(l => (l.rate_unit || l.unit) === 'kg' || l.is_sample) ? `Rate ${C} / kg` : `Rate ${C}`;
+    const kgOnly = p.lines.every(l => !l.unit || l.unit === 'kg');
+    const heads = ['Sr', 'Material', ...cols.map(colHead), kgOnly ? 'Qty (kg)' : 'Qty', showRolls ? '≈ Rolls' : null, rateHead, `Amount ${C}`].filter(Boolean);
+    const lineRows = p.lines.map((l, i) => h('tr', {}, td(i + 1, 'sr'), td(nameOf(l)),
+      ...cols.map(f => td(colVal(l, f), f.pseudo ? 'sm' : 'c')),
+      td(l.is_sample ? (l.sample_note || 'Sample') : `${num(l.qty)}${kgOnly ? '' : ' ' + (l.unit || 'kg')}`, 'n'),
+      showRolls ? td(l.is_sample ? '' : l.pkg_wt ? num(Math.round(l.qty / l.pkg_wt), 0) : '', 'n') : null,
+      td(l.is_sample ? '—' : `${money(l.rate_shown)}${l.rate_unit === 'Ton' && !rateHead.endsWith('ton') ? ' /ton' : ''}`, 'n'),
+      td(l.is_sample ? 'Free sample' : money(l.amount), 'n')));
+    const qtyTot = p.lines.filter(l => !l.is_sample && (kgOnly || !l.unit || l.unit === 'kg')).reduce((a, l) => a + Number(l.qty || 0), 0);
+    const rollTot = p.lines.filter(l => !l.is_sample && l.pkg_wt).reduce((a, l) => a + Math.round(l.qty / l.pkg_wt), 0);
+    const qIdx = heads.findIndex(x => x.startsWith('Qty'));
+    const foot = h('tr', {}, h('td', { colspan: qIdx }, 'Total'), td(num(qtyTot), 'n'), showRolls ? td(num(rollTot, 0), 'n') : null, h('td', {}), td(money(p.total), 'n'));
+
+    const unitBlock = [p.unit_address, p.unit_gstin ? `GSTIN/UIN : ${p.unit_gstin}${p.unit_pan ? ' · PAN : ' + p.unit_pan : ''}` : '', p.unit_state ? `State : ${p.unit_state}, Code : ${p.unit_state_code}` : ''].filter(Boolean).join('\n');
+    const supBlock = [p.supplier_address, p.supplier_gstin ? `GSTIN : ${p.supplier_gstin}` : p.supplier_vat ? `VAT / Tax no. : ${p.supplier_vat}` : '',
+      p.supplier_state ? `State : ${p.supplier_state}${p.supplier_state_code ? ', Code : ' + p.supplier_state_code : ''}` : p.supplier_country && p.supplier_country !== 'India' ? `Country : ${p.supplier_country}` : '',
+      p.supplier_contact ? `Contact : ${p.supplier_contact}` : ''].filter(Boolean).join('\n');
+    const sc = p.schedule && p.schedule.rows && p.schedule.rows.length ? p.schedule : null;
+    const lineName = (l) => [nameOf(l).replace(' (sample)', ''), detText(l)].filter(Boolean).join(' · ');
+    const schedLines = sc ? p.lines.filter(l => !l.is_sample && sc.rows.some(d => d.qty[l.line_no])) : [];
+    const title = p.state === 'draft' ? 'DRAFT — not yet sent' : p.state === 'cancelled' || p.cancelled_at ? 'CANCELLED' : '';
+    const out = [
+      h('div', { class: 'head' },
+        h('div', { class: 'co' }, h('img', { src: '/logo.png', alt: '' }), h('div', {}, h('div', { class: 'n' }, st.company_name || 'MUMUKSH IMPEX LLP'),
+          h('div', { class: 'l' }, [p.unit_address ? p.unit_address.replace(/\n/g, ' ') : st.company_line, p.unit_gstin ? 'GSTIN ' + p.unit_gstin : ''].filter(Boolean).join(' · ')))),
+        h('table', { class: 'meta' }, h('tbody', {}, h('tr', {}, h('td', {}, 'PO No.'), h('td', {}, p.doc_no)), h('tr', {}, h('td', {}, 'Date'), h('td', {}, dmy(p.doc_date))),
+          h('tr', {}, h('td', {}, 'Revision'), h('td', {}, String(p.revision || 0)))))),
+      h('div', { class: 'title' }, h('div', { class: 'a' }, 'PURCHASE ORDER'), title ? h('div', { class: 'b' }, title) : null),
+      p.revision && rev === null ? h('div', { class: 'rev' }, `REVISED PO — Revision ${p.revision}. This replaces the earlier version${p.updated_at ? ' (' + dmy(p.updated_at) + ')' : ''}.`) : null,
+      rev !== null && rev !== '' ? h('div', { class: 'rev' }, `Earlier version (revision ${p.revision || 0}) — replaced${p.revision_reason ? ': ' + p.revision_reason : ''}`) : null,
+      h('div', { class: 'sec' }, 'Supplier and delivery'),
+      h('div', { class: 'pty' },
+        h('div', {}, h('div', { class: 'hd' }, 'VENDOR'), h('div', { class: 'bd' }, h('b', {}, p.supplier_name), '\n' + supBlock)),
+        h('div', {}, h('div', { class: 'hd' }, 'DELIVERY TO'), h('div', { class: 'bd' }, h('b', {}, st.company_name || 'MUMUKSH IMPEX LLP'), '\n' + unitBlock))),
+      h('table', { class: 'd', style: 'margin-top:2mm' }, h('tbody', {},
+        h('tr', {}, h('td', { class: 'k' }, 'Price basis'), td(p.price_basis, 'v'), h('td', { class: 'k' }, 'Payment terms'), td(p.payment_days != null ? `${p.payment_days} days` : p.payment_terms, 'v')),
+        h('tr', {}, h('td', { class: 'k' }, 'Currency'), td(p.currency || 'INR', 'v'), h('td', { class: 'k' }, 'Delivery'), td(sc ? `${sc.rows.length} deliveries${sc.rows[0].due ? ' · ' + dmy(sc.rows[0].due) + (sc.rows.length > 1 && sc.rows[sc.rows.length - 1].due ? ' to ' + dmy(sc.rows[sc.rows.length - 1].due) : '') : ''}` : p.delivery_date ? 'By ' + dmy(p.delivery_date) : 'As agreed', 'v')),
+        p.incoterm || p.port ? h('tr', {}, h('td', { class: 'k' }, 'Incoterm'), td(p.incoterm, 'v'), h('td', { class: 'k' }, 'Port of discharge'), td(p.port, 'v')) : null)),
+      h('div', { class: 'sec' }, 'Materials'),
+      h('table', { class: 'm' }, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, lineRows), h('tfoot', {}, foot)),
+      h('div', { class: 'row2' },
+        h('div', { class: 'terms' }, h('b', {}, 'Terms:'), '\n' + (p.terms_text || p.remarks || ''), p.special_note ? ['\n', h('b', {}, 'Note: '), p.special_note] : null),
+        h('table', { class: 'totals' }, h('tbody', {}, h('tr', {}, h('td', {}, 'Subtotal'), h('td', {}, money(p.total))), h('tr', {}, h('td', {}, 'GST'), h('td', {}, 'As Applicable')),
+          h('tr', {}, h('td', {}, 'Round off'), h('td', {}, '—')), h('tr', {}, h('td', {}, `Total ${C}`), h('td', {}, money(p.total)))))),
+      sc && schedLines.length ? [h('div', { class: 'sec' }, `Delivery schedule (${p.lines.some(l => l.unit && l.unit !== 'kg') ? 'qty' : 'kg'})`),
+        h('table', { class: 'm' }, h('thead', {}, h('tr', {}, ['Sr', 'Material', 'Order', ...sc.rows.map(d => `${d.label}${d.due ? ' · by ' + dmy(d.due) : ''}`)].map(x => h('th', {}, x)))),
+          h('tbody', {}, schedLines.map(l => h('tr', {}, td(l.line_no, 'sr'), td(lineName(l)), td(num(l.qty), 'n'), sc.rows.map(d => td(d.qty[l.line_no] ? num(d.qty[l.line_no]) : '—', 'n'))))),
+          h('tfoot', {}, h('tr', {}, h('td', { colspan: 2 }, 'Per delivery'), td(num(schedLines.reduce((a, l) => a + Number(l.qty), 0)), 'n'),
+            sc.rows.map(d => td(num(schedLines.reduce((a, l) => a + (Number(d.qty[l.line_no]) || 0), 0)), 'n')))))] : null,
+      h('table', { class: 's', style: 'margin-top:8mm' }, h('tbody', {}, h('tr', {}, ['Prepared by', 'Checked by', 'Authorised signatory'].map(t => h('td', { class: 't' }, t))),
+        h('tr', {}, [0, 1, 2].map(() => h('td', { class: 'sig' }))), h('tr', {}, [0, 1, 2].map(() => h('td', { class: 'nm' }, 'Name & date:'))))),
+      h('div', { class: 'foot' }, `Printed from Mumuksh ERP · ${p.doc_no}${p.revision ? ' · Revision ' + p.revision : ''} · Please mention our PO number on your invoice.`),
+    ];
+    page.replaceChildren(...out.flat().filter(Boolean));
+    if (qs.get('auto') === '1') { const img = page.querySelector('img'); const go = () => setTimeout(() => window.print(), 200); if (!img || img.complete) go(); else img.addEventListener('load', go, { once: true }); }
+  } catch (e) { page.replaceChildren(h('p', { class: 'err' }, e.message)); }
+})();
+</script>
+</body>
+</html>

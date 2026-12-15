@@ -140,7 +140,7 @@ async function viewDt() {
     h('button', { type: 'button', class: String(v) === String(cur) ? 'on' : '', disabled, onclick: () => onPick(v) }, l)));
   const shiftLabel = (s) => { const st = dtHm(s.start_time), en = (st + s.length_min) % 1440; return `${s.name} ${s.start_time}–${dtPad(Math.floor(en / 60))}:${dtPad(en % 60)}`; };
 
-  const date = h('input', { type: 'date', value: F.date, disabled: timer, onchange: (e) => { F.date = e.target.value; loadRoster(); } });
+  const date = h('input', { type: 'date', value: F.date, disabled: timer, onchange: (e) => { F.date = e.target.value; loadRoster(); loadClosed(); } });
   const op = h('select', { onchange: (e) => { F.operator_id = e.target.value; dtStore.set('dt_op', e.target.value); } });
   // People usual on the chosen line come first.
   // People rostered on this date and shift come first (then people usual on the line).
@@ -168,9 +168,31 @@ async function viewDt() {
     h('div', { class: 'grid' }, h('label', { class: 'f' }, 'Date', date), h('label', { class: 'f' }, 'Operator', h('div', { class: 'row', style: 'flex-wrap:nowrap;gap:6px' }, op, addName))),
     h('div', { class: 'f', style: 'margin-top:12px' }, 'Shift', seg(shifts.map(s => [s.name, shiftLabel(s)]), F.shift, (v) => { F.shift = v; route(); }, timer)),
     h('div', { class: 'f', style: 'margin-top:12px' }, 'Line', seg(lines.map(l => [l.id, l.name]), F.machine_id, (v) => { F.machine_id = Number(v); dtStore.set('dt_line', v); route(); })),
-    canDo('shutdown') && !timer ? h('label', { class: 'dtcheck' }, offBox, h('span', {}, h('b', {}, 'Whole shift shut down – holiday / planned maintenance'),
-      h('br'), h('span', { class: 'muted' }, 'Reported separately. The downtime report can include or exclude it.'))) : null);
-  const offCard = h('div', { class: 'card', hidden: true }, h('h2', {}, 'Shift shut down'), h('label', { class: 'f' }, 'Reason', reason));
+    canDo('shutdown') && !timer ? h('label', { class: 'dtcheck' }, offBox, h('span', {}, h('b', {}, 'Line closed – whole shift or part of it'),
+      h('br'), h('span', { class: 'muted' }, 'Holiday, planned maintenance, no power, no manpower planned … Reported separately; the report can include or exclude it.'))) : null);
+  // Whole shift, or part of it (from – to). A part closure leaves the rest of the shift for normal stops.
+  let offPart = false;
+  const offFrom = h('input', { type: 'time' }), offTo = h('input', { type: 'time' }), offMins = h('div', { class: 'dtmins' }, '—');
+  const curShift = () => shifts.find(s => s.name === F.shift);
+  const updOff = () => { offMins.textContent = offFrom.value && offTo.value ? `${(dtHm(offTo.value) - dtHm(offFrom.value) + 1440) % 1440} min` : '—'; };
+  const fixOff = () => { const n = dtFix12((k) => (k === 's' ? offFrom : offTo).value, (k, v) => { (k === 's' ? offFrom : offTo).value = v; }, curShift()); if (n.length) toast(n.join(' · ') + ' (12-hour time)'); updOff(); };
+  offFrom.addEventListener('input', updOff); offTo.addEventListener('input', updOff); offFrom.addEventListener('blur', fixOff); offTo.addEventListener('blur', fixOff);
+  const partBox = h('div', { class: 'dtg3', hidden: true }, h('label', { class: 'f' }, 'Closed from', offFrom), h('label', { class: 'f' }, 'Closed to', offTo), h('div', { class: 'f' }, 'Minutes', offMins));
+  const offSeg = h('div', {});
+  const drawOffSeg = () => dtSet(offSeg, seg([['whole', 'Whole shift'], ['part', 'Only part of the shift']], offPart ? 'part' : 'whole', (v) => {
+    offPart = v === 'part'; partBox.hidden = !offPart; save2.textContent = offPart ? 'Save closed time' : 'Mark shift shut down'; drawOffSeg(); }));
+  const offCard = h('div', { class: 'card', hidden: true }, h('h2', {}, 'Line closed'), offSeg, partBox, h('label', { class: 'f', style: 'margin-top:10px' }, 'Reason', reason));
+  // Closures already entered for this date, shift and line.
+  const closedNote = h('div', {});
+  const loadClosed = async () => {
+    if (!date.value || timer) return dtSet(closedNote);
+    try {
+      const r = await api('GET', `/api/downtime/stops?from=${date.value}&to=${date.value}&machine_id=${F.machine_id}&shift=${encodeURIComponent(F.shift)}`);
+      const z = (r.shutdowns || []).filter(x => x.shift === F.shift && x.machine_id === Number(F.machine_id));
+      dtSet(closedNote, z.length ? h('div', { class: 'infobox' }, h('b', {}, 'Line closed: '), z.map(x => x.from_time ? `${x.from_time}–${x.to_time} (${x.minutes} min, ${x.reason})` : `whole shift (${x.reason})`).join(' · '),
+        z.some(x => !x.from_time) ? '' : ' – enter stops only for the time it ran.') : null);
+    } catch { dtSet(closedNote); }
+  };
 
   const err = h('div', {});
   const total = h('span', { class: 'muted' });
@@ -233,19 +255,22 @@ async function viewDt() {
       catch (e) { dtSet(err, h('div', { class: 'err' }, e.message)); }
     } }, 'Machine stopped – start timer')));
 
-  const stopsCard = h('div', { class: 'card' }, h('h2', {}, 'Stops'), rowsBox, addRow, err,
+  const stopsCard = h('div', { class: 'card' }, h('h2', {}, 'Stops'), closedNote, rowsBox, addRow, err,
     h('div', { class: 'dtsave' }, total, save));
   offBox.addEventListener('change', () => { stopsCard.hidden = offBox.checked; offCard.hidden = !offBox.checked; save2.hidden = !offBox.checked; });
   const save2 = h('button', { class: 'btn', type: 'button', hidden: true, onclick: async () => {
-    const body = { stop_date: date.value, shift: F.shift, machine_id: F.machine_id, reason: reason.value };
+    const body = { stop_date: date.value, shift: F.shift, machine_id: F.machine_id, reason: reason.value,
+      ...(offPart ? { from_time: offFrom.value, to_time: offTo.value } : {}) };
+    if (offPart && (!offFrom.value || !offTo.value)) { toast('Fill closed from and to', true); return; }
     const go = async (force) => api('POST', '/api/downtime/shutdowns', { ...body, force });
     try { await go(false); } catch (e) {
-      if (!/already entered/.test(e.message) || !confirm(e.message + '\n\nMark it shut down anyway?')) { toast(e.message, true); return; }
+      if (!/already entered/.test(e.message) || !confirm(e.message + `\n\n${offPart ? 'Save the closed time' : 'Mark it shut down'} anyway?`)) { toast(e.message, true); return; }
       try { await go(true); } catch (e2) { toast(e2.message, true); return; }
     }
-    toast('Shift marked shut down'); offBox.checked = false; route();
+    toast(offPart ? `Closed time ${offFrom.value}–${offTo.value} saved` : 'Shift marked shut down'); offBox.checked = false; offPart = false; route();
   } }, 'Mark shift shut down');
   offCard.append(h('div', { class: 'row', style: 'margin-top:12px' }, save2));
+  drawOffSeg(); loadClosed();
 
   const send = async (force) => {
     dtSet(err, );
@@ -353,10 +378,10 @@ async function viewDtList() {
     dtSet(out, h('div', { class: 'tablewrap' }, h('table', { class: 't dtt' },
       h('thead', {}, h('tr', {}, ['Date', 'Shift', 'Line', 'Time', 'Fault', 'Min', 'Operator', 'Remarks', 'Root cause', 'Action taken', ''].map((x, i) => h('th', { class: i === 5 ? 'num' : '' }, x)))),
       h('tbody', {}, all.map(r => r.kind === 'off'
-        ? h('tr', { class: 'dtoff' }, h('td', { class: 'nw' }, dmy(r.stop_date)), h('td', {}, r.shift), h('td', {}, r.machine), h('td', {}, 'whole shift'),
-          h('td', {}, h('b', {}, 'Shift shut down')), h('td', { class: 'num' }, '—'), h('td', {}, ''), h('td', {}, r.reason), h('td', {}, ''), h('td', {}, ''),
+        ? h('tr', { class: 'dtoff' }, h('td', { class: 'nw' }, dmy(r.stop_date)), h('td', {}, r.shift), h('td', {}, r.machine), h('td', { class: 'nw' }, r.from_time ? `${r.from_time}–${r.to_time}` : 'whole shift'),
+          h('td', {}, h('b', {}, r.from_time ? 'Line closed (part of shift)' : 'Shift shut down')), h('td', { class: 'num' }, r.from_time ? h('b', {}, r.minutes) : '—'), h('td', {}, ''), h('td', {}, r.reason), h('td', {}, ''), h('td', {}, ''),
           h('td', { class: 'num' }, undo ? h('button', { class: 'link', onclick: async () => {
-            if (!confirm(`Undo the shutdown of ${r.machine} ${r.shift} on ${dmy(r.stop_date)}?`)) return;
+            if (!confirm(`Undo the ${r.from_time ? `closure ${r.from_time}–${r.to_time} of` : 'shutdown of'} ${r.machine} ${r.shift} on ${dmy(r.stop_date)}?`)) return;
             try { await api('DELETE', '/api/downtime/shutdowns/' + r.id); toast('Shutdown removed'); load(); } catch (e) { toast(e.message, true); }
           } }, 'Undo') : ''))
         : h('tr', {}, h('td', { class: 'nw c-date' }, h('b', {}, dmy(r.stop_date))), h('td', { class: 'c-shift' }, r.shift), h('td', { class: 'nw c-line' }, r.machine),
@@ -484,7 +509,7 @@ async function viewDtReport(arg) {
       h('a', { class: 'btn small ghost', href: dtCatHref('') }, '← All categories')) : null;
     dtSet(out, only, ...(DT.reportView === 'sd' ? dtShutdownView(d) : dtReportView(d, inc.checked)));
   };
-  const incWrap = h('label', { class: 'dtswitch' }, inc, h('span', {}, 'Include whole-shift shutdowns'));
+  const incWrap = h('label', { class: 'dtswitch' }, inc, h('span', {}, 'Include shutdowns and closed time'));
   [from, to].forEach(x => x.addEventListener('change', () => { DT.preset = ''; load(); }));
   [line, shift].forEach(x => x.addEventListener('change', load));
   cat.addEventListener('change', () => DT.pickCat(cat.value));
@@ -517,6 +542,7 @@ function dtReportView(d, inc) {
     inc && t.shutdown_minutes ? h('div', { class: 'lock' }, `Including whole-shift shutdowns: ${dtNum(t.shutdown_minutes)} min. Turn the switch off for running-time downtime only.`) : null,
     dtKpis([[dtPct(t.pct), 'Downtime % of available time', 'bad'], [dtNum(t.minutes), `Downtime min (${dtHours(t.minutes)})`], [dtNum(t.stops), 'Stops'],
       [t.shifts, inc ? 'Shifts counted' : 'Shifts worked'], [dtNum(Math.round(t.available / 60)), 'Available hours']]),
+    !inc && t.part_minutes ? h('p', { class: 'muted', style: 'font-size:12px;margin:-6px 0 12px' }, `${dtNum(t.part_minutes)} min of closed time (part of a shift) is taken off the available hours. Tick “Include shutdowns and closed time” to count it as downtime instead.`) : null,
     dtCategoryCard(d),
     h('div', { class: 'dttwo' },
       h('div', { class: 'card' }, h('h2', {}, 'Faults losing the most time'), h('p', { class: 'muted', style: 'margin-top:-8px;font-size:12px' }, `Red = faults that together make 80% of downtime${inc ? '; amber = shutdowns' : ''}.`),
@@ -602,15 +628,16 @@ function dtCategoryCard(d) {
 }
 function dtShutdownView(d) {
   const z = d.shutdowns;
-  if (!z.length) return [h('div', { class: 'card muted' }, 'No whole-shift shutdowns in these dates.')];
-  const byR = {}; z.forEach(x => { byR[x.reason] = (byR[x.reason] || 0) + 1; });
+  if (!z.length) return [h('div', { class: 'card muted' }, 'No shutdowns or closed time in these dates.')];
+  const byR = {}; z.forEach(x => { byR[x.reason] = (byR[x.reason] || 0) + x.minutes; });
   const reasons = Object.entries(byR).sort((a, b) => b[1] - a[1]);
-  const mins = z.reduce((a, x) => a + x.minutes, 0);
-  return [dtKpis([[z.length, 'Shifts shut down', 'am'], [dtNum(Math.round(mins / 60)), 'Hours lost'], [reasons.length, 'Reasons']]),
-    h('div', { class: 'dttwo' }, h('div', { class: 'card' }, h('h2', {}, 'By reason'), reasons.map(([r, n]) => dtBar(r, n, reasons[0][1], 'sd', `${n} shift${n > 1 ? 's' : ''}`))),
-      h('div', { class: 'card' }, h('h2', {}, 'Every shutdown'), h('div', { class: 'tablewrap' }, h('table', { class: 't' },
-        h('thead', {}, h('tr', {}, ['Date', 'Line', 'Shift', 'Reason'].map(x => h('th', {}, x)))),
-        h('tbody', {}, z.map(x => h('tr', {}, h('td', { class: 'nw' }, dmy(x.stop_date)), h('td', {}, x.machine), h('td', {}, x.shift), h('td', {}, x.reason)))))))) ];
+  const mins = z.reduce((a, x) => a + x.minutes, 0), whole = z.filter(x => !x.part).length, part = z.length - whole;
+  return [dtKpis([[whole, 'Whole shifts shut down', 'am'], [part, 'Part-shift closures', 'am'], [dtNum(Math.round(mins / 60 * 10) / 10), 'Hours closed'], [reasons.length, 'Reasons']]),
+    h('div', { class: 'dttwo' }, h('div', { class: 'card' }, h('h2', {}, 'By reason'), reasons.map(([r, n]) => dtBar(r, n, reasons[0][1], 'sd', `${dtNum(n)} min`))),
+      h('div', { class: 'card' }, h('h2', {}, 'Every shutdown and closure'), h('div', { class: 'tablewrap' }, h('table', { class: 't' },
+        h('thead', {}, h('tr', {}, ['Date', 'Line', 'Shift', 'Closed', 'Min', 'Reason'].map((x, i) => h('th', { class: i === 4 ? 'num' : '' }, x)))),
+        h('tbody', {}, z.map(x => h('tr', {}, h('td', { class: 'nw' }, dmy(x.stop_date)), h('td', {}, x.machine), h('td', {}, x.shift),
+          h('td', { class: 'nw' }, x.part ? `${x.from_time}–${x.to_time}` : 'Whole shift'), h('td', { class: 'num' }, x.minutes), h('td', {}, x.reason)))))))) ];
 }
 
 // ---------- Excel (SheetJS, loaded only when needed) ----------
@@ -873,3 +900,10 @@ Object.assign(routes, { dt: viewDt, 'dt-list': viewDtList, 'dt-report': viewDtRe
 // Keep the admin's badge fresh.
 setTimeout(() => { if (state.me && canDo('fault_approve')) dtPendingFaults(); }, 1500);
 setInterval(() => { if (state.me && canDo('fault_approve')) dtPendingFaults(); }, 60000);
+
+// PO module screens (purchase.js) load from here, so index.html needs no change. They load after the other module files.
+(function loadPoModule() {
+  // Checked once the page is read, so it is not loaded twice when index.html has its own purchase.js line.
+  const go = () => { if (window.__poModuleLoaded || document.querySelector('script[src="/purchase.js"]')) return; const sc = document.createElement('script'); sc.src = '/purchase.js'; document.body.append(sc); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+})();

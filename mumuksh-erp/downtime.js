@@ -6,6 +6,16 @@ const TZ = 'Asia/Kolkata';
 const MAX_ROWS = 600; // stops per save / import chunk
 
 function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode }) {
+  // Part-shift closures: a shutdown row with from / to times closes only that part of the shift (no from_time = whole shift).
+  // Added here so this module brings its own columns.
+  (async () => {
+    for (const col of ['from_time TEXT', 'to_time TEXT', 'minutes INTEGER']) {
+      try { await db.run(`ALTER TABLE shift_shutdowns ADD COLUMN IF NOT EXISTS ${col}`); }
+      catch { try { await db.run(`ALTER TABLE shift_shutdowns ADD COLUMN ${col}`); } catch { /* already there */ } }
+    }
+    // Several part closures can be on one shift, so the old one-row-per-shift rule goes (Postgres name of that rule).
+    try { await db.run('ALTER TABLE shift_shutdowns DROP CONSTRAINT IF EXISTS shift_shutdowns_stop_date_shift_machine_id_key'); } catch { /* not Postgres */ }
+  })().catch(e => console.error('Downtime: could not add part-shift columns', e.message));
   const hm = (v) => { const s = str(v, 5); return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : null; };
   const hm2m = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
   const minsBetween = (a, b) => ((hm2m(b) - hm2m(a)) % 1440 + 1440) % 1440; // crosses midnight
@@ -135,9 +145,10 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const b = req.body;
     if (!isDate(b.stop_date || '')) throw bad('Choose the date');
     const sh = await validShift(b.shift), m = await validMachine(b.machine_id), op = await validOperator(b);
-    if (await db.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ?', [b.stop_date, sh.name, m.id])) {
+    if (await db.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ? AND from_time IS NULL', [b.stop_date, sh.name, m.id])) {
       throw bad(`${m.name} ${sh.name} shift on this date is marked as shut down. A supervisor can undo that first.`);
     }
+    const closures = await db.all('SELECT * FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ? AND from_time IS NOT NULL', [b.stop_date, sh.name, m.id]);
     const list = Array.isArray(b.stops) ? b.stops : [];
     if (!list.length) throw bad('Add at least one stop');
     if (list.length > MAX_ROWS) throw bad('Too many stops in one save');
@@ -151,7 +162,11 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
         root_cause: str(x.root_cause, 300), action_taken: str(x.action_taken, 300) });
     }
     const existing = (await fetchStops({ from: b.stop_date, to: b.stop_date, machine_id: m.id, shift: sh.name })).filter(r => r.status === 'done');
-    const warnings = rows.map((r, i) => { const c = checkOf(r, sh, existing.concat(rows)); return c ? `Stop ${i + 1}: ${c}` : ''; }).filter(Boolean);
+    const inClosure = (r) => { const a = offsetIn(r.start_time, sh), e = a + r.minutes;
+      return closures.find(z => { const za = offsetIn(z.from_time, sh), ze = za + (z.minutes || 0); return a < ze && za < e; }); };
+    const warnings = rows.flatMap((r, i) => { const z = inClosure(r);
+      return [checkOf(r, sh, existing.concat(rows)), z ? `${r.start_time}–${r.end_time} is inside the time the line was closed (${z.from_time}–${z.to_time}, ${z.reason})` : '']
+        .filter(Boolean).map(c => `Stop ${i + 1}: ${c}`); });
     if (warnings.length && !b.force) return res.status(409).json({ error: 'Please check these stops', warnings });
     const at = now();
     await db.tx(async (t) => {
@@ -317,28 +332,46 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     res.json({ ok: true });
   }));
 
-  // ---------- Whole-shift shutdowns (supervisors) ----------
+  // ---------- Shift shutdowns (supervisors): the whole shift, or part of it (from – to) ----------
+  // A part closure is planned time the line didn't run (no power, holiday half-day, planned maintenance). It is taken
+  // off the shift's available time, or counted as downtime when the report includes shutdowns. A shift can have several.
   app.post('/api/downtime/shutdowns', auth, need('shutdown'), wrap(async (req, res) => {
     const b = req.body;
     if (!isDate(b.stop_date || '')) throw bad('Choose the date');
     const sh = await validShift(b.shift), m = await validMachine(b.machine_id);
     const reason = str(b.reason, 120) || 'Shift shut down';
-    if (await db.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ?', [b.stop_date, sh.name, m.id])) {
-      throw bad('This shift is already marked as shut down');
-    }
-    const n = Number((await db.get("SELECT COUNT(*) AS n FROM downtime_stops WHERE stop_date = ? AND shift = ? AND machine_id = ? AND deleted_at IS NULL AND minutes > 0",
-      [b.stop_date, sh.name, m.id])).n);
-    if (n && !b.force) return res.status(409).json({ error: `${n} stop(s) are already entered for this shift. They will not count while it is marked shut down.`, warnings: [] });
-    await db.run('INSERT INTO shift_shutdowns (stop_date, shift, machine_id, reason, created_by, created_at) VALUES (?,?,?,?,?,?)',
-      [b.stop_date, sh.name, m.id, reason, req.user.id, now()]);
-    await log(db, req.user, 'shift_shutdown', `${m.name} ${b.stop_date} ${sh.name}: ${reason}`);
+    const here = await db.all('SELECT * FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ?', [b.stop_date, sh.name, m.id]);
+    if (here.some(z => !z.from_time)) throw bad('This shift is already marked as shut down');
+    const part = b.from_time || b.to_time;
+    let from_time = null, to_time = null, minutes = null;
+    if (part) {
+      from_time = hm(b.from_time); to_time = hm(b.to_time);
+      if (!from_time || !to_time) throw bad('Closed from and to (HH:MM, 24-hour)');
+      const a = offsetIn(from_time, sh); minutes = minsBetween(from_time, to_time);
+      if (a >= sh.length_min || a + minutes > sh.length_min) throw bad(`${from_time}–${to_time} is not inside the ${sh.name} shift (${sh.start_time}, ${sh.length_min / 60} h). Use 24-hour time.`);
+      if (!minutes) throw bad('From and to are the same time');
+      if (minutes >= sh.length_min) throw bad('That is the whole shift – untick "Only part of the shift"');
+      const clash = here.find(z => { const za = offsetIn(z.from_time, sh); return a < za + (z.minutes || 0) && za < a + minutes; });
+      if (clash) throw bad(`Overlaps the closure already entered: ${clash.from_time}–${clash.to_time} (${clash.reason})`);
+      const used = here.reduce((t, z) => t + (z.minutes || 0), 0);
+      if (used + minutes >= sh.length_min) throw bad('With the closures already entered this covers the whole shift – mark the whole shift shut down instead');
+    } else if (here.length) throw bad(`Part of this shift is already marked closed (${here.map(z => `${z.from_time}–${z.to_time}`).join(', ')}). Undo that first to close the whole shift.`);
+    // Stops already entered in that time no longer count (whole shift) – or are probably wrong (part).
+    const stops = await db.all("SELECT start_time, minutes FROM downtime_stops WHERE stop_date = ? AND shift = ? AND machine_id = ? AND deleted_at IS NULL AND minutes > 0",
+      [b.stop_date, sh.name, m.id]);
+    const hit = part ? stops.filter(r => { const x = offsetIn(r.start_time, sh), za = offsetIn(from_time, sh); return x < za + minutes && za < x + r.minutes; }) : stops;
+    if (hit.length && !b.force) return res.status(409).json({ error: part ? `${hit.length} stop(s) already entered fall inside ${from_time}–${to_time}. Check them after saving – that time would be counted twice.`
+      : `${hit.length} stop(s) are already entered for this shift. They will not count while it is marked shut down.`, warnings: [] });
+    await db.run('INSERT INTO shift_shutdowns (stop_date, shift, machine_id, reason, from_time, to_time, minutes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      [b.stop_date, sh.name, m.id, reason, from_time, to_time, minutes, req.user.id, now()]);
+    await log(db, req.user, part ? 'shift_part_closed' : 'shift_shutdown', `${m.name} ${b.stop_date} ${sh.name}${part ? ` ${from_time}–${to_time} (${minutes} min)` : ''}: ${reason}`);
     res.json({ ok: true });
   }));
   app.delete('/api/downtime/shutdowns/:id', auth, need('shutdown_undo'), wrap(async (req, res) => {
     const z = await db.get('SELECT z.*, m.name AS machine FROM shift_shutdowns z JOIN machines m ON m.id = z.machine_id WHERE z.id = ?', [Number(req.params.id)]);
     if (!z) return res.status(404).json({ error: 'Not found' });
     await db.run('DELETE FROM shift_shutdowns WHERE id = ?', [z.id]);
-    await log(db, req.user, 'shift_shutdown_undone', `${z.machine} ${z.stop_date} ${z.shift}: ${z.reason}`);
+    await log(db, req.user, 'shift_shutdown_undone', `${z.machine} ${z.stop_date} ${z.shift}${z.from_time ? ` ${z.from_time}–${z.to_time}` : ''}: ${z.reason}`);
     res.json({ ok: true });
   }));
 
@@ -353,20 +386,28 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const len = (name) => (shifts[name] ? shifts[name].length_min : 720);
     const machines = await db.all('SELECT id, name, code, active FROM machines ORDER BY name');
     const allOffs = await fetchShutdowns({ from: f.from, to: f.to });
-    const offKeys = new Set(allOffs.map(keyOf));
+    const wholeOffs = allOffs.filter(z => !z.from_time);
+    const offKeys = new Set(wholeOffs.map(keyOf));
+    const partOffs = allOffs.filter(z => z.from_time && !offKeys.has(keyOf(z)));
+    // Minutes closed in part of a shift, per shift: off the available time when shutdowns are excluded.
+    const partMin = new Map(); for (const z of partOffs) partMin.set(keyOf(z), (partMin.get(keyOf(z)) || 0) + (z.minutes || 0));
     const stops = (await fetchStops({ from: f.from, to: f.to })).filter(r => r.status === 'done' && r.minutes > 0 && !offKeys.has(keyOf(r)));
-    const sd = inc ? allOffs.map(z => ({ ...z, minutes: len(z.shift), sd: true })) : [];
+    const sd = inc ? wholeOffs.map(z => ({ ...z, minutes: len(z.shift), sd: true })).concat(partOffs.map(z => ({ ...z, minutes: z.minutes || 0, sd: true, part: true }))) : [];
     // Categories come from the fault list. Shutdowns form their own group; faults without one are "Not categorised".
-    const SD_CAT = 'Whole-shift shutdown', NO_CAT = 'Not categorised';
-    const catOf = (r) => r.sd ? SD_CAT : ((r.fault_category || '').trim() || NO_CAT);
+    const SD_CAT = 'Whole-shift shutdown', PART_CAT = 'Part-shift closure', NO_CAT = 'Not categorised';
+    const catOf = (r) => r.sd ? (r.part ? PART_CAT : SD_CAT) : ((r.fault_category || '').trim() || NO_CAT);
     const cat = str(req.query.category, 60);
-    const rows = stops.concat(sd).filter(r => !cat || catOf(r) === cat);
+    // A part-closed shift ran for the rest of the time, so it counts as worked even with no stop (marker rows, 0 min).
+    const marks = !inc && !cat ? partOffs.map(z => ({ ...z, minutes: 0, mark: true })) : [];
+    const rows = stops.concat(sd).filter(r => !cat || catOf(r) === cat).concat(marks);
     const sel = rows.filter(r => (!f.machine_id || r.machine_id === f.machine_id) && (!f.shift || r.shift === f.shift));
 
     const byF = new Map();
     for (const r of sel) {
-      const k = r.sd ? 'sd:' + r.reason : 'f:' + r.fault_no;
-      if (!byF.has(k)) byF.set(k, { no: r.sd ? null : r.fault_no, category: catOf(r), name: r.sd ? `Shutdown – ${r.reason || 'shift shut down'}` : (r.fault_name || `Fault ${r.fault_no}`), shutdown: !!r.sd, times: 0, minutes: 0 });
+      if (r.mark) continue;
+      const k = r.sd ? (r.part ? 'pz:' : 'sd:') + r.reason : 'f:' + r.fault_no;
+      if (!byF.has(k)) byF.set(k, { no: r.sd ? null : r.fault_no, category: catOf(r),
+        name: r.sd ? `${r.part ? 'Part closed' : 'Shutdown'} – ${r.reason || 'shift shut down'}` : (r.fault_name || `Fault ${r.fault_no}`), shutdown: !!r.sd, times: 0, minutes: 0 });
       const x = byF.get(k); x.times++; x.minutes += r.minutes;
     }
     const total = sel.reduce((a, r) => a + r.minutes, 0);
@@ -384,10 +425,11 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     const byCount = pareto.filter(p => !p.shutdown).slice().sort((a, b) => b.times - a.times || b.minutes - a.minutes || a.no - b.no);
 
     const shiftKeys = (list) => new Map(list.map(r => [keyOf(r), r.shift]));
-    const avail = (keys) => [...keys.values()].reduce((a, s) => a + len(s), 0);
+    const avail = (keys) => [...keys].reduce((a, [k, s]) => a + len(s) - (inc ? 0 : (partMin.get(k) || 0)), 0);
     const selKeys = shiftKeys(sel);
     const totals = { minutes: total, shutdown_minutes: sel.filter(r => r.sd).reduce((a, r) => a + r.minutes, 0),
-      stops: sel.filter(r => !r.sd).length, shifts: selKeys.size, available: avail(selKeys) };
+      stops: sel.filter(r => !r.sd && !r.mark).length, shifts: selKeys.size, available: avail(selKeys),
+      part_minutes: [...selKeys.keys()].reduce((a, k) => a + (partMin.get(k) || 0), 0) };
     totals.pct = totals.available ? totals.minutes / totals.available : 0;
 
     const shiftNames = Object.values(shifts).sort((a, b) => a.sort - b.sort || a.id - b.id).map(s => s.name);
@@ -397,7 +439,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
       const parts = shiftNames.map(sn => {
         const rr = rows.filter(r => r.machine_id === m.id && r.shift === sn), k = shiftKeys(rr);
         return { name: `${m.name} – ${sn}`, shifts: k.size, available: avail(k), minutes: rr.reduce((a, r) => a + r.minutes, 0),
-          stops: rr.filter(r => !r.sd).length, shutdowns: rr.filter(r => r.sd).length };
+          stops: rr.filter(r => !r.sd && !r.mark).length, shutdowns: rr.filter(r => r.sd).length };
       }).filter(p => p.shifts || shifts[p.name.split(' – ').pop()]?.active);
       const t = { name: `${m.name} – Total`, total: true };
       for (const k of ['shifts', 'available', 'minutes', 'stops', 'shutdowns']) { t[k] = parts.reduce((a, p) => a + p[k], 0); all[k] += t[k]; }
@@ -410,7 +452,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     for (const r of sel) {
       if (!daily.has(r.stop_date)) daily.set(r.stop_date, { date: r.stop_date, minutes: 0, shutdown_minutes: 0, stops: 0, keys: new Map(), faults: new Map() });
       const d = daily.get(r.stop_date); d.minutes += r.minutes; if (r.sd) d.shutdown_minutes += r.minutes; d.keys.set(keyOf(r), r.shift);
-      if (!r.sd) { d.stops++; const fk = r.fault_no ? `${r.fault_no} · ${r.fault_name}` : 'No fault'; d.faults.set(fk, (d.faults.get(fk) || 0) + r.minutes); }
+      if (!r.sd && !r.mark) { d.stops++; const fk = r.fault_no ? `${r.fault_no} · ${r.fault_name}` : 'No fault'; d.faults.set(fk, (d.faults.get(fk) || 0) + r.minutes); }
     }
     const days = [...daily.values()].sort((a, b) => a.date.localeCompare(b.date))
       .map(d => { const top = [...d.faults].sort((a, b) => b[1] - a[1])[0];
@@ -418,7 +460,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
           available: avail(d.keys), top_fault: top ? top[0] : '', top_minutes: top ? top[1] : 0 }; });
 
     const offs = allOffs.filter(z => (!f.machine_id || z.machine_id === f.machine_id) && (!f.shift || z.shift === f.shift))
-      .map(z => ({ ...z, minutes: len(z.shift) }));
+      .map(z => ({ ...z, minutes: z.from_time ? (z.minutes || 0) : len(z.shift), part: !!z.from_time }));
     res.json({ totals, pareto, byCount, byCategory, categories, lineShift, daily: days, shutdowns: offs });
   }));
 
@@ -541,7 +583,7 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
         const line = machines.find(m => m.name.toLowerCase() === str(z.line, 60).toLowerCase() || (m.code && m.code.toLowerCase() === str(z.line, 60).toLowerCase()));
         const sh = shifts[str(z.shift, 20)];
         if (!isDate(z.date || '') || !sh || !line) { plan.errors.push(`Shutdown on ${z.date}: unknown ${!sh ? 'shift' : !line ? 'line' : 'date'}`); continue; }
-        if (await t.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ?', [z.date, sh.name, line.id])) { offSkipped++; continue; }
+        if (await t.get('SELECT 1 AS x FROM shift_shutdowns WHERE stop_date = ? AND shift = ? AND machine_id = ? AND from_time IS NULL', [z.date, sh.name, line.id])) { offSkipped++; continue; }
         await t.run('INSERT INTO shift_shutdowns (stop_date, shift, machine_id, reason, created_by, created_at) VALUES (?,?,?,?,?,?)',
           [z.date, sh.name, line.id, str(z.reason, 120) || 'Shift shut down', req.user.id, at]);
         offAdded++;
@@ -579,6 +621,10 @@ function register(app, { db, auth, need, wrap, bad, log, str, isDate, now, emplo
     });
     res.json({ removed: extra.length });
   }));
+
+  // PO module (purchase.js) is started from here, so it works without changing server.js. If server.js also starts it, it loads only once.
+  try { require('./purchase').register(app, { db, auth, need, wrap, bad, log, str, isDate, now }); }
+  catch (e) { if (e.code !== 'MODULE_NOT_FOUND') console.error('PO module could not start:', e.message); }
 }
 
 module.exports = { register };

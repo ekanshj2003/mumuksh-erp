@@ -1605,6 +1605,7 @@ async function main() {
   const modDeps = { db, auth, need, wrap, bad, log, str, isDate, now, todayIST, nextNo, qty, round3, can };
   inv = require('./inventory').register(app, modDeps);
   require('./production').register(app, modDeps);
+  require('./purchase').register(app, modDeps); // PO module (loads once; downtime.js also starts it if this line is missing)
   require('./downtime').register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode: async (deptId) => nextCode(db, await prefixOf(db, deptId)) });
 
   // ================= One-time upgrades of older data =================
