@@ -414,6 +414,7 @@ function skuPicker(skus, { value = null, disabled = false, productId = () => nul
   });
   input.addEventListener('blur', () => { list.hidden = true; if (!cur) input.value = ''; });
   return { el: h('div', { class: 'combo' }, input, list), get: () => (cur ? cur.id : ''), clear: () => { cur = null; input.value = ''; },
+    set: (v) => { cur = skus.find(k => k.id === Number(v)) || null; input.value = label(cur); },
     current: () => cur };
 }
 

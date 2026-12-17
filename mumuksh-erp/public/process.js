@@ -10,11 +10,19 @@ const psSku = (id) => PS.meta.skus.find(k => k.id === Number(id)) || {};
 const psProd = (id) => PS.meta.products.find(p => p.id === Number(id)) || {};
 const psLoc = (kind) => PS.meta.locations.filter(l => !kind || [].concat(kind).includes(l.kind));
 const psLocSel = (kinds, value, first) => ivSelect(psLoc(kinds).map(l => [l.id, l.name]), value ?? (psLoc(kinds)[0] || {}).id, first);
+// Brand / SKU box: type part of the SKU, brand or product (e.g. "foam") and only those SKUs are listed.
+// Works like a select for the rest of the code: .value gives / sets the SKU id, onchange runs after a pick.
 const psSkuSel = (value, onchange) => {
-  const cats = [...new Set(PS.meta.skus.map(k => k.category || 'Other'))];
-  const s = h('select', { onchange }, h('option', { value: '' }, '— Brand / SKU —'), cats.map(c => h('optgroup', { label: c }, PS.meta.skus.filter(k => (k.category || 'Other') === c)
-    .map(k => h('option', { value: k.id }, `${k.code}${k.brand ? ' · ' + k.brand : ''} · ${k.product_name || ''} ${k.size || ''}`)))));
-  s.value = value || ''; return s;
+  const P = skuPicker(PS.meta.skus, { value: Number(value) || null, onPick: () => { if (onchange) onchange(); } });
+  const el = P.el, input = el.querySelector('input'), list = el.querySelector('.combo-list');
+  input.placeholder = 'Type SKU, brand or product…';
+  input.style.minWidth = '230px';
+  // Keep the list on top of the page, so a table that scrolls sideways doesn't cut it off.
+  const place = () => { const r = input.getBoundingClientRect(); Object.assign(list.style, { position: 'fixed', left: r.left + 'px', top: r.bottom + 2 + 'px', minWidth: r.width + 'px', marginTop: '0' }); };
+  input.addEventListener('focus', place); input.addEventListener('input', place);
+  window.addEventListener('scroll', () => { if (!list.hidden) place(); }, true);
+  Object.defineProperty(el, 'value', { get: () => P.get(), set: (v) => P.set(v) });
+  return el;
 };
 const psProdSel = (value, onchange) => {
   const cats = [...new Set(PS.meta.products.map(p => p.category))];
