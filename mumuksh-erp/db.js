@@ -177,6 +177,90 @@ const SCHEMA = (pg) => {
     `CREATE TABLE IF NOT EXISTS fg_ledger (
       id ${id}, grade TEXT NOT NULL, sku_id INTEGER, product_id INTEGER, location_id INTEGER NOT NULL, qty ${real} NOT NULL,
       ref_type TEXT NOT NULL, ref_id INTEGER, ref_no TEXT NOT NULL DEFAULT '', doc_date TEXT NOT NULL, created_at TEXT NOT NULL)`,
+    // One import of a stock sheet (Excel): everything it made carries its id, so it can be undone.
+    `CREATE TABLE IF NOT EXISTS inv_imports (
+      id ${id}, file_name TEXT NOT NULL DEFAULT '', category_id INTEGER, opening_date TEXT, summary TEXT NOT NULL DEFAULT '{}',
+      created_by INTEGER, created_at TEXT NOT NULL, undone_at TEXT, undone_by INTEGER)`,
+    // ===== Process modules (17-12-2026): approvals, gate, bills, QC checklist, planning, shop floor, yard, sales =====
+    // Who may approve each kind of approval (Super Admin always may). The admin changes this any time.
+    `CREATE TABLE IF NOT EXISTS approvers (id ${id}, kind TEXT NOT NULL, user_id INTEGER NOT NULL, UNIQUE (kind, user_id))`,
+    // One request for approval (emergency issue before QC, issue above the limit, bill difference, no-PO unloading …).
+    `CREATE TABLE IF NOT EXISTS approvals (
+      id ${id}, kind TEXT NOT NULL, ref_type TEXT NOT NULL, ref_id INTEGER, ref_no TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', requested_by INTEGER, requested_at TEXT NOT NULL,
+      decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '')`,
+    `CREATE TABLE IF NOT EXISTS producers (id ${id}, name TEXT NOT NULL UNIQUE, country TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS scrap_types (id ${id}, name TEXT NOT NULL UNIQUE, how TEXT NOT NULL DEFAULT 'bale', sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1)`,
+    // QC checklist: parameters per RM category, or per material (a material's own list replaces its category's).
+    `CREATE TABLE IF NOT EXISTS qc_params (
+      id ${id}, category_id INTEGER, material_id INTEGER, name TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'number', unit TEXT NOT NULL DEFAULT '',
+      min_val ${real}, max_val ${real}, req INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1)`,
+    `CREATE TABLE IF NOT EXISTS qc_reports (
+      id ${id}, doc_no TEXT NOT NULL UNIQUE, grn_id INTEGER NOT NULL, results TEXT NOT NULL DEFAULT '[]', verdict TEXT NOT NULL DEFAULT 'pass',
+      remarks TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS gate_entries (
+      id ${id}, doc_no TEXT NOT NULL UNIQUE, doc_date TEXT NOT NULL, doc_time TEXT NOT NULL DEFAULT '', vehicle_no TEXT NOT NULL DEFAULT '',
+      driver TEXT NOT NULL DEFAULT '', supplier_id INTEGER, po_id INTEGER, invoice_no TEXT NOT NULL DEFAULT '', packages TEXT NOT NULL DEFAULT '',
+      remarks TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open', approval_id INTEGER, grn_id INTEGER,
+      created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
+    `CREATE TABLE IF NOT EXISTS bills (
+      id ${id}, doc_no TEXT NOT NULL UNIQUE, supplier_id INTEGER, po_id INTEGER, bill_no TEXT NOT NULL, bill_date TEXT, amount ${real},
+      status TEXT NOT NULL DEFAULT 'passed', remarks TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL,
+      decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '', cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
+    `CREATE TABLE IF NOT EXISTS bill_lines (
+      id ${id}, bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE, grn_line_id INTEGER, material_id INTEGER, qty ${real} NOT NULL DEFAULT 0,
+      rate ${real}, gst_pct ${real}, po_rate ${real}, grn_qty ${real}, rate_diff ${real}, qty_diff ${real})`,
+    // Planning: a tentative monthly plan, confirmed plans taken out of it, and the shift allotment of a confirmed plan.
+    `CREATE TABLE IF NOT EXISTS plans (
+      id ${id}, doc_no TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'tentative', month TEXT NOT NULL DEFAULT '', parent_id INTEGER,
+      period_from TEXT, period_to TEXT, status TEXT NOT NULL DEFAULT 'draft', remarks TEXT NOT NULL DEFAULT '',
+      created_by INTEGER, created_at TEXT NOT NULL, sent_at TEXT, decided_by INTEGER, decided_at TEXT, decision_note TEXT NOT NULL DEFAULT '',
+      cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
+    `CREATE TABLE IF NOT EXISTS plan_lines (
+      id ${id}, plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE, parent_line_id INTEGER, sku_id INTEGER, product_id INTEGER,
+      ctn ${real} NOT NULL DEFAULT 0, pcs ${real} NOT NULL DEFAULT 0, remarks TEXT NOT NULL DEFAULT '')`,
+    `CREATE TABLE IF NOT EXISTS allotments (
+      id ${id}, plan_id INTEGER NOT NULL, plan_line_id INTEGER NOT NULL, alot_date TEXT NOT NULL, shift TEXT NOT NULL, machine_id INTEGER NOT NULL,
+      pcs ${real} NOT NULL, remarks TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT)`,
+    // Shop floor documents: production report (PRR-), packing report (PKR-), manual packing (MPK-), sorting (SOR-),
+    // C grade check (CCK-), scrap entry (SCR-), bale made (BLM-), bale moved (BLT-). Details in data (JSON), lines in floor_lines.
+    `CREATE TABLE IF NOT EXISTS floor_docs (
+      id ${id}, doc_no TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, doc_date TEXT NOT NULL, shift TEXT NOT NULL DEFAULT '', machine_id INTEGER,
+      ref_doc_id INTEGER, location_id INTEGER, to_location_id INTEGER, person TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '{}',
+      remarks TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL, edited_by INTEGER, edited_at TEXT,
+      cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
+    `CREATE TABLE IF NOT EXISTS floor_lines (
+      id ${id}, doc_id INTEGER NOT NULL REFERENCES floor_docs(id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT 'out', sku_id INTEGER, product_id INTEGER,
+      material_id INTEGER, scrap_type_id INTEGER, bale_id INTEGER, ctn ${real} NOT NULL DEFAULT 0, pkt ${real} NOT NULL DEFAULT 0, pcs ${real} NOT NULL DEFAULT 0,
+      kg ${real} NOT NULL DEFAULT 0, data TEXT NOT NULL DEFAULT '{}')`,
+    // Bales: one running number for every product (C grade, nonwoven scrap, plastic scrap …).
+    `CREATE TABLE IF NOT EXISTS bales (
+      id ${id}, bale_no INTEGER NOT NULL UNIQUE, kind TEXT NOT NULL, product_id INTEGER, scrap_type_id INTEGER, kg ${real} NOT NULL,
+      made_on TEXT NOT NULL, doc_id INTEGER, status TEXT NOT NULL DEFAULT 'in_stock', sale_id INTEGER, remarks TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
+    // Scrap by type (kg) and bales (kg, one bale_id) by godown. Loose C grade stays in fg_ledger (grade C).
+    `CREATE TABLE IF NOT EXISTS yard_ledger (
+      id ${id}, kind TEXT NOT NULL, scrap_type_id INTEGER, product_id INTEGER, bale_id INTEGER, location_id INTEGER NOT NULL, kg ${real} NOT NULL,
+      ref_type TEXT NOT NULL, ref_id INTEGER, ref_no TEXT NOT NULL DEFAULT '', doc_date TEXT NOT NULL, created_at TEXT NOT NULL)`,
+    // Sales: order → PI → loading → invoice + e-way bill → payment → DO → dispatch.
+    `CREATE TABLE IF NOT EXISTS sales_orders (
+      id ${id}, doc_no TEXT NOT NULL UNIQUE, doc_date TEXT NOT NULL, party TEXT NOT NULL, party_gstin TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT 'goods', from_location_id INTEGER, status TEXT NOT NULL DEFAULT 'order', remarks TEXT NOT NULL DEFAULT '',
+      pi_no TEXT NOT NULL DEFAULT '', pi_date TEXT, pi_amount ${real}, pi_by INTEGER, pi_at TEXT,
+      vehicle_no TEXT NOT NULL DEFAULT '', transporter TEXT NOT NULL DEFAULT '', loaded_by INTEGER, loaded_at TEXT,
+      invoice_no TEXT NOT NULL DEFAULT '', invoice_date TEXT, invoice_value ${real}, ewb_no TEXT NOT NULL DEFAULT '', invoice_by INTEGER, invoice_at TEXT,
+      payment_mode TEXT NOT NULL DEFAULT '', payment_ref TEXT NOT NULL DEFAULT '', payment_by INTEGER, payment_at TEXT,
+      do_no TEXT NOT NULL DEFAULT '', do_by INTEGER, do_at TEXT, dispatched_by INTEGER, dispatched_at TEXT, dispatch_date TEXT,
+      created_by INTEGER, created_at TEXT NOT NULL, cancelled_at TEXT, cancelled_by INTEGER, cancel_reason TEXT)`,
+    `CREATE TABLE IF NOT EXISTS sales_lines (
+      id ${id}, order_id INTEGER NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE, kind TEXT NOT NULL DEFAULT 'goods', grade TEXT NOT NULL DEFAULT 'A',
+      sku_id INTEGER, product_id INTEGER, scrap_type_id INTEGER, bale_id INTEGER, ctn ${real} NOT NULL DEFAULT 0, pkt ${real} NOT NULL DEFAULT 0,
+      pcs ${real} NOT NULL DEFAULT 0, kg ${real} NOT NULL DEFAULT 0, qty ${real} NOT NULL DEFAULT 0, rate ${real},
+      loaded_ctn ${real}, loaded_pkt ${real}, loaded_pcs ${real}, loaded_kg ${real}, loaded_qty ${real}, remarks TEXT NOT NULL DEFAULT '')`,
+    `CREATE INDEX IF NOT EXISTS yl_key ON yard_ledger(kind, scrap_type_id, bale_id, location_id)`,
+    `CREATE INDEX IF NOT EXISTS yl_ref ON yard_ledger(ref_type, ref_id)`,
+    `CREATE INDEX IF NOT EXISTS fl_doc ON floor_lines(doc_id)`,
+    `CREATE INDEX IF NOT EXISTS fd_kind ON floor_docs(kind, doc_date)`,
+    `CREATE INDEX IF NOT EXISTS al_plan ON allotments(plan_id)`,
     `CREATE INDEX IF NOT EXISTS rml_item ON rm_ledger(stock_item_id)`,
     `CREATE INDEX IF NOT EXISTS rml_ref ON rm_ledger(ref_type, ref_id)`,
     `CREATE INDEX IF NOT EXISTS si_mat ON stock_items(material_id)`,
@@ -237,9 +321,31 @@ const MIGRATIONS = (pg) => [
   // Issue / return slip lines: which stock roll they came from (filled by the inventory module).
   `ALTER TABLE movement_lines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}stock_note TEXT NOT NULL DEFAULT ''`,
   // Finished goods: pack size of each Brand / SKU.
+  // Direct issue / return to a machine (no production order), and stock-sheet imports.
+  `ALTER TABLE stock_docs ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}machine_id INTEGER`,
+  `ALTER TABLE stock_docs ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}person TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE stock_docs ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}import_id INTEGER`,
+  `ALTER TABLE grns ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}import_id INTEGER`,
   `ALTER TABLE skus ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pcs_per_pkt INTEGER`,
   `ALTER TABLE skus ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pkt_per_ctn INTEGER`,
   `ALTER TABLE skus ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}colour TEXT NOT NULL DEFAULT ''`,
+  // Process modules (17-12-2026)
+  `ALTER TABLE suppliers ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}vendor_code TEXT NOT NULL DEFAULT ''`,
+  // Most that may be issued above the BOM need of a shift allotment (in the material's unit), and the kind of packing material.
+  `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}extra_limit ${pg ? 'DOUBLE PRECISION' : 'REAL'}`,
+  `ALTER TABLE materials ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pm_kind TEXT NOT NULL DEFAULT ''`,
+  // Packing material: pcs in 1 kg for this lot (stock kept in kg and pcs). A roll-to-roll file (PDF / Excel) with the GRN line.
+  `ALTER TABLE grn_lines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}pcs_per_kg ${pg ? 'DOUBLE PRECISION' : 'REAL'}`,
+  `ALTER TABLE grn_lines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}rolls_file_id INTEGER`,
+  `ALTER TABLE grns ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}gate_id INTEGER`,
+  `ALTER TABLE grns ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}qc_report_id INTEGER`,
+  // Issue to machine: the shift, the shift allotment it is for, and approval when it needs one.
+  `ALTER TABLE stock_docs ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}shift TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE stock_docs ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}allotment_id INTEGER`,
+  `ALTER TABLE stock_docs ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}payload TEXT`,
+  `ALTER TABLE slips ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}allotment_id INTEGER`,
+  // Downtime entered in a production report.
+  `ALTER TABLE downtime_stops ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}report_id INTEGER`,
 ];
 // Roles: the first version had admin/staff only.
 const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff'`];
@@ -247,13 +353,17 @@ const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff
 const TABLES = ['settings', 'users', 'materials', 'products', 'bom_lines', 'machines', 'shifts', 'departments', 'employees', 'shift_roster', 'faults', 'skus',
   'slips', 'slip_lines', 'movements', 'movement_lines', 'movement_edits', 'downtime_stops', 'shift_shutdowns', 'fault_requests', 'audit_log',
   'inv_locations', 'suppliers', 'rm_categories', 'indents', 'indent_lines', 'purchase_orders', 'po_lines', 'grns', 'grn_lines', 'stock_items',
-  'rm_ledger', 'stock_docs', 'stock_doc_lines', 'inv_files', 'prod_entries', 'prod_lines', 'fg_docs', 'fg_doc_lines', 'fg_ledger'];
+  'rm_ledger', 'stock_docs', 'stock_doc_lines', 'inv_files', 'prod_entries', 'prod_lines', 'fg_docs', 'fg_doc_lines', 'fg_ledger', 'inv_imports',
+  'approvers', 'approvals', 'producers', 'scrap_types', 'qc_params', 'qc_reports', 'gate_entries', 'bills', 'bill_lines', 'plans', 'plan_lines', 'allotments',
+  'floor_docs', 'floor_lines', 'bales', 'yard_ledger', 'sales_orders', 'sales_lines'];
 
 // Postgres returns COUNT/BIGINT as strings — turn numeric-looking id/count fields into numbers.
 const NUMERIC_KEYS = new Set(['n', 'm', 'used', 'stops', 'employee_id', 'machine_id', 'department_id', 'all_lines', 'people', 'bom_count', 'expires_at', 'id', 'line_count', 'order_id', 'order_line_id', 'movement_id', 'edit_count',
   'material_id', 'supplier_id', 'location_id', 'category_id', 'stock_item_id', 'grn_id', 'grn_line_id', 'po_id', 'po_line_id', 'indent_id',
   'indent_line_id', 'parent_id', 'sku_id', 'product_id', 'entry_id', 'doc_id', 'from_location_id', 'to_location_id', 'item_count', 'line_count2',
-  'pending_items', 'ref_id', 'coa_file_id', 'pcs_per_pkt', 'pkt_per_ctn', 'new_item_id', 'cnt']);
+  'pending_items', 'ref_id', 'import_id', 'coa_file_id', 'pcs_per_pkt', 'pkt_per_ctn', 'new_item_id', 'cnt',
+  'user_id', 'requested_by', 'decided_by', 'approval_id', 'gate_id', 'bill_id', 'plan_id', 'plan_line_id', 'parent_line_id', 'allotment_id', 'report_id',
+  'ref_doc_id', 'scrap_type_id', 'bale_id', 'bale_no', 'sale_id', 'rolls_file_id', 'qc_report_id', 'producer_id', 'created_by']);
 function fixRow(r) {
   if (!r) return r;
   for (const k of Object.keys(r)) if (NUMERIC_KEYS.has(k) && typeof r[k] === 'string') r[k] = Number(r[k]);

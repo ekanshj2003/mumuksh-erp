@@ -4,8 +4,9 @@
 // A / B packed, C and scrap. Everything lands in finished-goods stock (fg_ledger) at a location.
 // FG documents: opening stock (FOP-), dispatch (DSP-), transfer (FTR-), adjustment (FAD-).
 
-const GRADES = { A: 'pcs', B: 'pcs', BULK: 'pcs', C: 'kg', SCRAP: 'kg' };
-const GRADE_LABEL = { A: 'A grade', B: 'B grade', BULK: 'Bulk', C: 'C grade', SCRAP: 'Scrap' };
+// SORT = waiting for sorting (pcs), BLOOSE = B grade not yet packed (pcs) — from the packing report (17-12-2026).
+const GRADES = { A: 'pcs', B: 'pcs', BULK: 'pcs', SORT: 'pcs', BLOOSE: 'pcs', C: 'kg', SCRAP: 'kg' };
+const GRADE_LABEL = { A: 'A grade', B: 'B grade', BULK: 'Bulk', SORT: 'Sorting stock', BLOOSE: 'B grade (unpacked)', C: 'C grade', SCRAP: 'Scrap' };
 const FG_KINDS = {
   opening: { prefix: 'FOP-', seq: 'fop_seq', label: 'Opening stock' },
   dispatch: { prefix: 'DSP-', seq: 'dsp_seq', label: 'Dispatch' },
@@ -45,7 +46,7 @@ function register(app, deps) {
         if (g === 'C' && !pid) throw bad(`${where}: choose the product`);
         if (pid && !prods.has(pid)) throw bad(`${where}: unknown product`);
         out.push({ idx: n, grade: g, sku_id: null, product_id: pid, ctn: 0, pkt: 0, pcs: 0, qty: q });
-      } else if (g === 'BULK') {
+      } else if (g === 'BULK' || g === 'SORT' || g === 'BLOOSE') {
         const q = qty(l.pcs ?? l.qty, where + ': pcs', 1e8, true); if (!q) continue;
         const pid = id(l.product_id) || productId;
         if (!pid || !prods.has(pid)) throw bad(`${where}: choose the product`);
@@ -95,7 +96,7 @@ function register(app, deps) {
       skus: await db.all(SKU_SQL + ' WHERE k.active = 1 ORDER BY k.brand, k.code'),
       machines: await db.all('SELECT id, name, code FROM machines WHERE active = 1 ORDER BY name'),
       shifts: await db.all('SELECT name FROM shifts WHERE active = 1 ORDER BY sort, id'),
-      locations: await db.all("SELECT id, name, kind FROM inv_locations WHERE active = 1 AND kind IN ('fg','both') ORDER BY sort, name"),
+      locations: await db.all("SELECT id, name, kind FROM inv_locations WHERE active = 1 AND kind != 'rm' ORDER BY sort, name"),
       orders: await db.all(`SELECT id, slip_no, slip_date, shift, machine_id, machine, product_id, product_name, size, planned_qty, brand_sku, sku_id, operator FROM slips
         WHERE cancelled_at IS NULL AND good_pcs IS NULL ORDER BY id DESC LIMIT 200`),
     });
@@ -250,7 +251,12 @@ function register(app, deps) {
     const where = ['f.grade = ?', 'COALESCE(f.sku_id,0) = ?', 'COALESCE(f.product_id,0) = ?'], p = [g, id(req.query.sku_id) || 0, id(req.query.product_id) || 0];
     if (id(req.query.location_id)) { where.push('f.location_id = ?'); p.push(id(req.query.location_id)); }
     const rows = await db.all(`SELECT f.*, l.name AS location_name FROM fg_ledger f LEFT JOIN inv_locations l ON l.id = f.location_id WHERE ${where.join(' AND ')} ORDER BY f.doc_date, f.id`, p);
-    for (const r of rows) { const d = r.ref_type === 'prod' ? await db.get('SELECT kind FROM prod_entries WHERE id = ?', [r.ref_id]) : null; r.link = r.ref_type === 'prod' ? `prd/${r.ref_id}` : `fgdoc/${r.ref_id}`; r.what = d ? (d.kind === 'sorting' ? 'Sorting & packing' : 'Production') : (FG_KINDS[r.ref_type.replace('fg_', '')] || {}).label || r.ref_type; }
+    const FLOOR = { pack_report: 'Packing report', manual_pack: 'Manual packing', sort: 'Sorting', c_check: 'C grade check', bale: 'Bale made' };
+    for (const r of rows) {
+      const d = r.ref_type === 'prod' ? await db.get('SELECT kind FROM prod_entries WHERE id = ?', [r.ref_id]) : r.ref_type === 'floor' ? await db.get('SELECT kind FROM floor_docs WHERE id = ?', [r.ref_id]) : null;
+      r.link = r.ref_type === 'prod' ? `prd-view/${r.ref_id}` : r.ref_type === 'floor' ? `floor/${r.ref_id}` : r.ref_type === 'sale' ? `so-view/${r.ref_id}` : `fgdoc/${r.ref_id}`;
+      r.what = r.ref_type === 'prod' ? (d && d.kind === 'sorting' ? 'Sorting & packing' : 'Production') : r.ref_type === 'floor' ? (FLOOR[(d || {}).kind] || 'Shop floor') : r.ref_type === 'sale' ? 'Sale dispatch' : (FG_KINDS[r.ref_type.replace('fg_', '')] || {}).label || r.ref_type;
+    }
     res.json(rows);
   }));
   async function docFull(q, did) {

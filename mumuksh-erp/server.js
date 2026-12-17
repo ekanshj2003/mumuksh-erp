@@ -45,11 +45,32 @@ const PERMISSIONS = [
     { label: 'RM stock, rolls, ledger, purchase register', view: 'stock_view' },
     { label: 'Opening stock, transfers, adjustments (edit = approve adjustments)', add: 'stock_move', edit: 'stock_approve' },
     { label: 'Suppliers, locations, RM categories & fields', edit: 'inv_masters' },
+    { label: 'Gate entry of incoming vehicles (delete = cancel)', view: 'gate_view', add: 'gate', delete: 'gate_cancel' },
+    { label: 'Bill entry and match with PO / GRN (delete = cancel)', view: 'bill_view', add: 'bill', delete: 'bill_cancel' },
+    { label: 'QC checklists (parameters per material)', edit: 'qc_setup' },
+  ] },
+  { module: 'Planning', rows: [
+    { label: 'Production plans (add = make tentative / confirmed plans)', view: 'plan_view', add: 'plan_make' },
+    { label: 'Approve confirmed plans and allot shifts (GM Operations)', edit: 'plan_approve' },
   ] },
   { module: 'Production', rows: [
     { label: 'Production entries: A / B / bulk / C / scrap (delete = cancel)', view: 'prod_view', add: 'prod', delete: 'prod_cancel' },
     { label: 'Sorting & packing of bulk', add: 'sorting' },
     { label: 'Production report', view: 'prod_reports' },
+    { label: 'Shift production report window (edit = correct, delete = cancel)', view: 'prr_view', add: 'prr', edit: 'prr_edit', delete: 'prr_cancel' },
+    { label: 'RM consumption vs BOM × TPC, packing material reconciliation', view: 'cons_view' },
+  ] },
+  { module: 'Packing & Yard', rows: [
+    { label: 'Packing report, manual packing, sorting (delete = cancel)', view: 'pack_view', add: 'pack', delete: 'floor_cancel' },
+    { label: 'C grade weight check (by a separate person)', add: 'ccheck' },
+    { label: 'Scrap entry, bales, bale moves', add: 'yard' },
+    { label: 'Stock of every stage as on any date', view: 'stock_all' },
+  ] },
+  { module: 'Sales', rows: [
+    { label: 'Sales orders, PI, loading (delete = cancel)', view: 'sales_view', add: 'sales', delete: 'sales_cancel' },
+    { label: 'Invoice and e-way bill', edit: 'sales_invoice' },
+    { label: 'Payment confirmation', edit: 'sales_payment' },
+    { label: 'Release DO and dispatch', edit: 'sales_do' },
   ] },
   { module: 'Finished Goods', rows: [
     { label: 'FG stock and movements', view: 'fg_view' },
@@ -65,6 +86,7 @@ const PERMISSIONS = [
     { label: 'Add operator names (quick add)', add: 'names' },
     { label: 'BOM master', edit: 'bom' },
     { label: 'Materials', edit: 'materials' },
+    { label: 'Process setup: producers, scrap types, who approves what', edit: 'proc_setup' },
   ] },
   { module: 'Admin', rows: [
     { label: 'Users & access', edit: 'users' },
@@ -77,15 +99,23 @@ const ALL_PERMS = [...new Set(PERMISSIONS.flatMap(m => m.rows.flatMap(r => ['vie
 const DT_FULL = ['downtime_view', 'downtime', 'downtime_edit', 'downtime_delete', 'shutdown', 'shutdown_undo', 'downtime_reports', 'fault_request', 'names'];
 const ROLES = {
   admin: { label: 'Super Admin', perms: ALL_PERMS },
+  gm_ops: { label: 'GM Operations', perms: ['plan_view', 'plan_approve', 'prr_view', 'prr', 'prr_edit', 'cons_view', 'prod_view', 'prod_reports', 'pack_view', 'stock_all', ...DT_FULL,
+    'roster_view', 'roster', 'indent_view', 'stock_view', 'fg_view', 'rm', 'reports'] },
   plant_manager: { label: 'Plant Manager', perms: ['rm', 'plan', 'cancel', 'see_required', 'reports', ...DT_FULL, 'roster_view', 'roster',
-    'indent_view', 'indent', 'po_view', 'grn_view', 'stock_view', 'prod_view', 'prod', 'prod_cancel', 'sorting', 'prod_reports', 'fg_view'] },
-  store_manager: { label: 'Store Manager', perms: ['rm', 'issue', 'indent_view', 'indent', 'po_view', 'grn_view', 'grn', 'stock_view', 'stock_move'] },
-  purchase: { label: 'Purchase Manager', perms: ['indent_view', 'indent_approve', 'po_view', 'po', 'pi_accept', 'po_cancel', 'grn_view', 'stock_view', 'inv_masters'] },
+    'indent_view', 'indent', 'po_view', 'grn_view', 'stock_view', 'prod_view', 'prod', 'prod_cancel', 'sorting', 'prod_reports', 'fg_view',
+    'plan_view', 'prr_view', 'prr', 'prr_edit', 'cons_view', 'pack_view', 'stock_all'] },
+  store_manager: { label: 'Store Manager', perms: ['rm', 'issue', 'indent_view', 'indent', 'po_view', 'grn_view', 'grn', 'stock_view', 'stock_move', 'gate_view', 'gate', 'plan_view'] },
+  purchase: { label: 'Purchase Manager', perms: ['indent_view', 'indent_approve', 'po_view', 'po', 'pi_accept', 'po_cancel', 'grn_view', 'stock_view', 'inv_masters', 'gate_view', 'bill_view'] },
+  accounts: { label: 'Accounts', perms: ['po_view', 'grn_view', 'bill_view', 'bill', 'bill_cancel', 'sales_view', 'sales_invoice', 'sales_payment'] },
   qc: { label: 'QC Inspector', perms: ['grn_view', 'qc', 'stock_view'] },
-  fg_store: { label: 'FG Store', perms: ['fg_view', 'fg_move', 'prod_view', 'sorting'] },
-  supervisor: { label: 'Supervisor', perms: [...DT_FULL, 'roster_view', 'roster', 'prod_view', 'prod', 'sorting'] },
+  fg_store: { label: 'FG Store', perms: ['fg_view', 'fg_move', 'prod_view', 'sorting', 'pack_view', 'sales_view'] },
+  packing: { label: 'Packing', perms: ['pack_view', 'pack', 'prr_view', 'fg_view', 'prod_view'] },
+  yard: { label: 'C grade / scrap handler', perms: ['pack_view', 'ccheck', 'yard', 'fg_view'] },
+  sales: { label: 'Sales', perms: ['sales_view', 'sales', 'sales_cancel', 'sales_do', 'fg_view', 'pack_view'] },
+  supervisor: { label: 'Supervisor', perms: [...DT_FULL, 'roster_view', 'roster', 'prod_view', 'prod', 'sorting', 'prr_view', 'prr', 'plan_view'] },
   operator: { label: 'Operator', perms: ['downtime_view', 'downtime', 'downtime_reports', 'fault_request', 'roster_view'] },
-  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports', 'roster_view', 'indent_view', 'po_view', 'grn_view', 'stock_view', 'prod_view', 'prod_reports', 'fg_view'] },
+  viewer: { label: 'Viewer (reports only)', perms: ['downtime_view', 'downtime_reports', 'rm', 'reports', 'roster_view', 'indent_view', 'po_view', 'grn_view', 'stock_view', 'prod_view', 'prod_reports', 'fg_view',
+    'plan_view', 'prr_view', 'cons_view', 'pack_view', 'stock_all', 'sales_view', 'gate_view', 'bill_view'] },
   custom: { label: 'Custom access', perms: [] },
 };
 const parseAccess = (txt) => { try { const a = JSON.parse(txt || '[]'); return Array.isArray(a) ? a.filter(p => ALL_PERMS.includes(p)) : []; } catch { return []; } };
@@ -184,7 +214,9 @@ async function main() {
   {
     const done = new Set(String((await db.get("SELECT value FROM settings WHERE key = 'perms_rolled'") || {}).value || '').split(',').filter(Boolean));
     const fresh = ['roster_view', 'roster', 'indent_view', 'indent', 'po_view', 'grn_view', 'grn', 'stock_view', 'stock_move', 'prod_view', 'prod', 'prod_cancel',
-      'sorting', 'prod_reports', 'fg_view'].filter(p => !done.has(p));
+      'sorting', 'prod_reports', 'fg_view',
+      'gate_view', 'gate', 'bill_view', 'bill', 'bill_cancel', 'plan_view', 'plan_approve', 'prr_view', 'prr', 'prr_edit', 'cons_view', 'pack_view', 'pack', 'ccheck', 'yard',
+      'stock_all', 'sales_view', 'sales', 'sales_cancel', 'sales_invoice', 'sales_payment', 'sales_do'].filter(p => !done.has(p));
     if (fresh.length) {
       for (const u of await db.all('SELECT id, role, access FROM users WHERE is_super = 0 AND access IS NOT NULL')) {
         const tpl = ROLES[u.role]; if (!tpl || u.role === 'custom') continue;
@@ -1602,10 +1634,23 @@ async function main() {
 
   // ================= Module 2: Downtime Log (downtime.js) =================
   require('./people').register(app, { db, auth, need, wrap, bad, log, str, isDate, now });
-  const modDeps = { db, auth, need, wrap, bad, log, str, isDate, now, todayIST, nextNo, qty, round3, can };
+  // Vendor codes V0001, V0002 … for suppliers that have none yet (new suppliers get the next one).
+  async function vendorCodes(q) {
+    const rows = await q.all("SELECT id FROM suppliers WHERE vendor_code = '' OR vendor_code IS NULL ORDER BY id");
+    if (!rows.length) return;
+    let n = Math.max(0, ...(await q.all("SELECT vendor_code FROM suppliers WHERE vendor_code LIKE 'V%'")).map(r => Number(String(r.vendor_code).slice(1)) || 0));
+    for (const r of rows) await q.run('UPDATE suppliers SET vendor_code = ? WHERE id = ?', ['V' + String(++n).padStart(4, '0'), r.id]);
+  }
+  const modDeps = { db, auth, need, wrap, bad, log, str, isDate, now, todayIST, nextNo, qty, round3, can, vendorCodes, timeIST };
   inv = require('./inventory').register(app, modDeps);
   require('./production').register(app, modDeps);
   require('./purchase').register(app, modDeps); // PO module (loads once; downtime.js also starts it if this line is missing)
+  // Process modules (17-12-2026): approvals, gate, bills, QC checklist, planning, shop floor, yard, sales, stock as on any date.
+  const procDeps = { ...modDeps, inv };
+  require('./process').register(app, procDeps);
+  require('./floor').register(app, procDeps);
+  require('./sales').register(app, procDeps);
+  await vendorCodes(db);
   require('./downtime').register(app, { db, auth, need, wrap, bad, log, str, isDate, now, employeeCode: async (deptId) => nextCode(db, await prefixOf(db, deptId)) });
 
   // ================= One-time upgrades of older data =================

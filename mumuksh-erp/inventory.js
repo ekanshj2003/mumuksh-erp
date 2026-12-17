@@ -3,79 +3,102 @@
 // Stock is kept roll / bag / box at a time (stock_items, code RM26-00001); the balance of each is the sum of rm_ledger.
 // Issue and return slips of the RM Issue module take material out of (and back into) these rolls.
 
+// GRN fields per RM category, as in "Raw Material Fields.xlsx" (17-12-2026). per 'lot' = once per lot, 'pkg' = per roll / bag / box.
+// source: 'sku' (Brand / SKU list), 'producer' (producer master), 'material' (our product name = a material of this category).
 const NW = [
-  { key: 'uses', label: 'Uses (SKU / size)', type: 'multi', source: 'sku', per: 'lot' },
-  { key: 'nw_kind', label: 'Non woven kind', type: 'select', options: ['Spunbond', 'SAT / ADL', 'PPF'], per: 'lot' },
-  { key: 'quality', label: 'Quality', type: 'select', options: ['Soft', 'Super soft', 'Bulky'], per: 'lot' },
-  { key: 'nw_type', label: 'Type', type: 'select', options: ['SS', 'SSS', 'SMS', 'SSMMS'], per: 'lot' },
-  { key: 'treatment', label: 'HO / HI / Laminated', type: 'select', options: ['HO (hydrophobic)', 'HI (hydrophilic)', 'Laminated'], per: 'lot' },
+  { key: 'nw_kind', label: 'Non Woven category', type: 'select', options: ['Spunbond', 'HAT', 'ADL', 'PPF'], per: 'lot' },
+  { key: 'quality', label: 'Quality', type: 'select', options: ['Soft', 'Super Soft'], per: 'lot' },
+  { key: 'uses', label: 'Uses', type: 'multi', source: 'sku', per: 'lot' },
+  { key: 'nw_type', label: 'Type', type: 'select', options: ['SSS', 'SSMMS'], per: 'lot' },
+  { key: 'treatment', label: 'HO / HI / Laminated', type: 'select', options: ['HO', 'HI', 'Laminated'], per: 'lot' },
   { key: 'gsm', label: 'GSM', type: 'number', per: 'lot', req: true },
   { key: 'width', label: 'Width', unit: 'mm', type: 'number', per: 'lot', req: true },
-  { key: 'surface', label: 'Plain / Design / Bubble', type: 'select', options: ['Plain', 'Design', 'Bubble'], per: 'lot' },
   { key: 'supplier_product', label: "Supplier's product name", type: 'text', per: 'lot' },
-  { key: 'our_product', label: 'Our product name', type: 'text', per: 'lot' },
+  { key: 'our_product', label: 'Our product name', type: 'select', source: 'material', per: 'lot' },
+  { key: 'surface', label: 'Design', type: 'select', options: ['Plain', 'Bubble'], per: 'lot' },
   { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
 ];
 const TAPE = [
-  { key: 'producer', label: 'Producer', type: 'text', per: 'lot' },
-  { key: 'supplier_product', label: "Supplier's product name", type: 'text', per: 'lot' },
-  { key: 'our_product', label: 'Our product name', type: 'text', per: 'lot' },
+  { key: 'tape_name', label: 'Tape name', type: 'select', options: ['Hook', 'Magic Tape', 'PP Tape'], per: 'lot' },
+  { key: 'uses', label: 'Uses', type: 'multi', source: 'sku', per: 'lot' },
+  { key: 'gsm', label: 'GSM', type: 'number', per: 'lot' },
   { key: 'width', label: 'Width', unit: 'mm', type: 'number', per: 'lot' },
-  { key: 'colour', label: 'Colour', type: 'text', per: 'lot' },
+  { key: 'supplier_product', label: "Supplier's product name", type: 'text', per: 'lot' },
+  { key: 'our_product', label: 'Our product name', type: 'select', source: 'material', per: 'lot' },
   { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
+];
+const PE = [
+  { key: 'uses', label: 'Uses in SKU / size', type: 'multi', source: 'sku', per: 'lot' },
+  { key: 'breathable', label: 'Breathable', type: 'select', options: ['Yes', 'No'], per: 'lot' },
+  { key: 'colour', label: 'Colour', type: 'select', options: ['1', '2', '3', '4'], per: 'lot' },
+  { key: 'gsm', label: 'GSM', type: 'number', per: 'lot', req: true },
+  { key: 'width', label: 'Width', unit: 'mm', type: 'number', per: 'lot', req: true },
+  { key: 'supplier_product', label: "Supplier's product name", type: 'text', per: 'lot' },
+  { key: 'our_product', label: 'Our product name', type: 'select', source: 'material', per: 'lot' },
+  { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
+];
+const PULP = [
+  { key: 'producer', label: 'Producer', type: 'select', source: 'producer', per: 'lot' },
+  { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
+  { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
+  { key: 'gsm', label: 'GSM', type: 'number', per: 'lot' },
+  { key: 'width', label: 'Width', unit: 'mm', type: 'number', per: 'lot' },
+  { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
+  { key: 'gross_wt', label: 'Gross weight', unit: 'kg', type: 'number', per: 'pkg' },
+  { key: 'admt_wt', label: 'ADMT weight', unit: 'kg', type: 'number', per: 'pkg' },
+];
+const SAP = [
+  { key: 'producer', label: 'Producer name', type: 'select', source: 'producer', per: 'lot' },
+  { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
+  { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
+];
+const SPANDEX = [
+  { key: 'producer', label: 'Producer', type: 'select', source: 'producer', per: 'lot' },
+  { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
+  { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
+  { key: 'dtex', label: 'Dtex', type: 'select', options: ['470', '620', '680', '780', '940', '1120'], per: 'lot' },
+  { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
+  { key: 'spool_wt', label: 'Weight / spool', unit: 'kg', type: 'number', per: 'pkg' },
+  { key: 'spools', label: 'No. of spools', type: 'number', per: 'pkg' },
+];
+const GLUE = [
+  { key: 'producer', label: 'Producer', type: 'select', source: 'producer', per: 'lot' },
+  { key: 'brand', label: 'Brand', type: 'text', per: 'lot' },
+  { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
+  { key: 'glue_type', label: 'Type', type: 'select', options: ['Construction', 'Elastic', 'Wetness', 'Core'], per: 'lot', req: true },
+  { key: 'pkts', label: 'No. of packets / box', type: 'number', per: 'pkg' },
+  { key: 'pkt_wt', label: 'Weight / packet', unit: 'kg', type: 'number', per: 'pkg' },
+];
+const PACKING = [
+  { key: 'size', label: 'Size', type: 'text', per: 'lot' },
+  { key: 'print', label: 'Print / brand', type: 'text', per: 'lot' },
 ];
 // [name, pkg name, show mfg date, show expiry date, fields]
 const SEED_CATEGORIES = [
   ['Non Woven', 'Roll', 1, 0, NW],
-  ['PE Back Sheet', 'Roll', 1, 0, [
-    { key: 'uses', label: 'Uses (SKU / size)', type: 'multi', source: 'sku', per: 'lot' },
-    { key: 'breathable', label: 'Breathable', type: 'select', options: ['Breathable', 'Non-breathable'], per: 'lot' },
-    { key: 'colour', label: 'Colour', type: 'select', options: ['1 colour', '2 colour', '3 colour', '4 colour'], per: 'lot' },
-    { key: 'gsm', label: 'GSM', type: 'number', per: 'lot', req: true },
-    { key: 'width', label: 'Width', unit: 'mm', type: 'number', per: 'lot', req: true },
-    { key: 'supplier_product', label: "Supplier's product name", type: 'text', per: 'lot' },
-    { key: 'our_product', label: 'Our product name', type: 'text', per: 'lot' },
-    { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' }]],
-  ['Pulp', 'Roll', 1, 1, [
-    { key: 'producer', label: 'Producer', type: 'text', per: 'lot' },
-    { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
-    { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
-    { key: 'gsm', label: 'GSM', type: 'number', per: 'lot' },
-    { key: 'width', label: 'Width', unit: 'mm', type: 'number', per: 'lot' },
-    { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
-    { key: 'gross_wt', label: 'Gross weight', unit: 'kg', type: 'number', per: 'pkg' },
-    { key: 'admt_wt', label: 'ADMT weight', unit: 'kg', type: 'number', per: 'pkg' }]],
-  ['SAP', 'Bag', 0, 0, [
-    { key: 'producer', label: 'Producer', type: 'text', per: 'lot' },
-    { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
-    { key: 'grade', label: 'Grade', type: 'text', per: 'lot' }]],
+  ['PE Back Sheet', 'Roll', 1, 0, PE],
+  ['Pulp', 'Roll', 1, 1, PULP],
+  ['SAP', 'Bag', 1, 1, SAP],
   ['PPF', 'Roll', 1, 0, NW],
   ['ADL Non Woven', 'Roll', 1, 0, NW],
-  ['Spandex', 'Box', 0, 0, [
-    { key: 'producer', label: 'Producer', type: 'text', per: 'lot' },
-    { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
-    { key: 'dtex', label: 'Dtex', type: 'number', per: 'lot' },
-    { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
-    { key: 'length', label: 'Length', unit: 'm', type: 'number', per: 'pkg' },
-    { key: 'spool_wt', label: 'Weight per spool', unit: 'kg', type: 'number', per: 'pkg' },
-    { key: 'spools', label: 'No. of spools', type: 'number', per: 'pkg' }]],
-  ['Glue', 'Box', 1, 1, [
-    { key: 'producer', label: 'Producer', type: 'text', per: 'lot' },
-    { key: 'brand', label: 'Brand name', type: 'text', per: 'lot' },
-    { key: 'grade', label: 'Grade', type: 'text', per: 'lot' },
-    { key: 'glue_type', label: 'Type', type: 'select', options: ['Construction', 'Elastic', 'Wetness indicator'], per: 'lot', req: true },
-    { key: 'pkts', label: 'No. of pkt / box', type: 'number', per: 'pkg' },
-    { key: 'pkt_wt', label: 'Weight / pkt', unit: 'kg', type: 'number', per: 'pkg' }]],
+  ['Spandex', 'Box', 0, 0, SPANDEX],
+  ['Glue', 'Box', 1, 1, GLUE],
   ['S-Cut Side Tape Non Woven', 'Roll', 1, 0, NW],
   ['Hook', 'Roll', 1, 0, TAPE],
   ['Magic Tape', 'Roll', 1, 0, TAPE],
   ['PP Tape', 'Roll', 1, 0, TAPE],
   ['Frontal Tape', 'Roll', 1, 0, NW],
-  ['Packing material', 'Bundle', 0, 0, [
-    { key: 'size', label: 'Size', type: 'text', per: 'lot' },
-    { key: 'print', label: 'Print / brand', type: 'text', per: 'lot' }]],
+  ['Packing material', 'Bundle', 0, 0, PACKING],
   ['Other', 'Lot', 0, 0, []],
 ];
+// Old choice → new choice, for GRNs entered before the fields changed (17-12-2026).
+const OPTION_MAP = {
+  nw_kind: { 'SAT / ADL': 'ADL', 'SAT': 'HAT' }, quality: { 'Super soft': 'Super Soft' },
+  treatment: { 'HO (hydrophobic)': 'HO', 'HI (hydrophilic)': 'HI' },
+  breathable: { 'Breathable': 'Yes', 'Non-breathable': 'No' },
+  colour: { '1 colour': '1', '2 colour': '2', '3 colour': '3', '4 colour': '4' },
+  glue_type: { 'Wetness indicator': 'Wetness' },
+};
 // Which category an existing material most likely belongs to (checked in this order).
 const GUESS = [[/magic/i, 'Magic Tape'], [/hook/i, 'Hook'], [/hot ?melt|glue|adhesive|wetness/i, 'Glue'], [/\badl\b|acquisition/i, 'ADL Non Woven'],
   [/s[\s-]?cut|side tape/i, 'S-Cut Side Tape Non Woven'], [/frontal|landing/i, 'Frontal Tape'], [/\bppf\b/i, 'PPF'],
@@ -83,6 +106,9 @@ const GUESS = [[/magic/i, 'Magic Tape'], [/hook/i, 'Hook'], [/hot ?melt|glue|adh
   [/pulp/i, 'Pulp'], [/\bsap\b|super absorbent/i, 'SAP'], [/spandex|elastic|lycra/i, 'Spandex'],
   [/poly ?bag|carton|master bag|release paper|label|box/i, 'Packing material']];
 const SEED_LOCATIONS = [['RM Store', 'rm', 1], ['Production floor', 'rm', 2], ['FG Store', 'fg', 3], ['Godown No. 14', 'fg', 4]];
+// Godown kinds: RM store, FG godown, both; packing hold, bale area, selling area, scrap yard (17-12-2026).
+const LOC_KINDS = ['rm', 'fg', 'both', 'hold', 'bale', 'sell', 'yard'];
+const PM_KINDS = ['', 'pouch', 'inner', 'outer', 'tape', 'other'];
 const FIELD_TYPES = ['text', 'number', 'date', 'select', 'multi', 'yesno'];
 // Units a material can be counted in. Blank = the unit of its RM category.
 const STOCK_UNITS = ['Roll', 'Bag', 'Box', 'Bundle', 'Carton', 'Drum', 'Spool', 'Pcs', 'Kg'];
@@ -100,14 +126,40 @@ function register(app, deps) {
 
   // ---------- one-time setup ----------
   const ready = (async () => {
-    for (const k of ['ind_seq', 'pur_seq', 'grn_seq', 'opn_seq', 'trf_seq', 'adj_seq']) await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING', [k, '0']);
+    for (const k of ['ind_seq', 'pur_seq', 'grn_seq', 'opn_seq', 'trf_seq', 'adj_seq', 'isu_seq', 'rtn_seq']) await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING', [k, '0']);
     await db.run("INSERT INTO settings (key, value) VALUES ('inv_issue_from_stock', '0') ON CONFLICT (key) DO NOTHING");
     await db.run("INSERT INTO settings (key, value) VALUES ('inv_po_terms', 'Material as per specification. COA must come with every lot. Our PO number on the invoice.') ON CONFLICT (key) DO NOTHING");
     if (!Number((await db.get('SELECT COUNT(*) AS cnt FROM inv_locations')).cnt)) for (const [n, k, s] of SEED_LOCATIONS) await db.run('INSERT INTO inv_locations (name, kind, sort) VALUES (?,?,?)', [n, k, s]);
     if (!Number((await db.get('SELECT COUNT(*) AS cnt FROM rm_categories')).cnt)) {
       let i = 0;
       for (const [n, p, mfg, exp, f] of SEED_CATEGORIES) await db.run('INSERT INTO rm_categories (name, pkg_name, show_mfg, show_exp, fields, sort) VALUES (?,?,?,?,?,?)', [n, p, mfg, exp, JSON.stringify(f), ++i]);
+      await db.run("INSERT INTO settings (key, value) VALUES ('grn_fields_v2', 'fresh') ON CONFLICT (key) DO NOTHING");
     }
+    // Once: bring the categories made before 17-12-2026 to the fields of "Raw Material Fields.xlsx".
+    if (!(await db.get("SELECT 1 AS x FROM settings WHERE key = 'grn_fields_v2'"))) await db.tx(async (t) => {
+      const report = [];
+      for (const [n, , mfg, exp, f] of SEED_CATEGORIES) {
+        const c = await t.get('SELECT * FROM rm_categories WHERE name = ?', [n]); if (!c) continue;
+        const old = J(c.fields, []), fields = JSON.parse(JSON.stringify(f));
+        const lines = await t.all('SELECT gl.id, gl.attrs FROM grn_lines gl JOIN materials m ON m.id = gl.material_id WHERE m.category_id = ?', [c.id]);
+        const items = await t.all('SELECT i.id, i.attrs FROM stock_items i JOIN materials m ON m.id = i.material_id WHERE m.category_id = ?', [c.id]);
+        const used = new Map(); // key → Set of values already entered
+        for (const r of [...lines, ...items]) for (const [k, v] of Object.entries(J(r.attrs, {}))) { if (!used.has(k)) used.set(k, new Set()); (Array.isArray(v) ? v : [v]).forEach(x => used.get(k).add(String(x))); }
+        // Map old choices to the new ones; a choice already used that has no new match stays in the list.
+        const remap = (k, v) => (OPTION_MAP[k] && OPTION_MAP[k][v] !== undefined ? OPTION_MAP[k][v] : v);
+        for (const fl of fields) if (fl.options && used.has(fl.key)) for (const v of used.get(fl.key)) { const nv = remap(fl.key, v); if (nv && !fl.options.includes(nv)) fl.options.push(nv); }
+        // A field of the old list that was filled on some GRN and is not in the new list is kept at the end, marked (old).
+        for (const of of old) if (!fields.some(x => x.key === of.key) && used.has(of.key)) fields.push({ ...of, label: of.label + ' (old)' });
+        for (const [tbl, rows] of [['grn_lines', lines], ['stock_items', items]]) for (const r of rows) {
+          const a = J(r.attrs, {}); let ch = false;
+          for (const k of Object.keys(a)) { if (!OPTION_MAP[k]) continue; const nv = Array.isArray(a[k]) ? a[k].map(v => remap(k, v)) : remap(k, a[k]); if (JSON.stringify(nv) !== JSON.stringify(a[k])) { a[k] = nv; ch = true; } }
+          if (ch) await t.run(`UPDATE ${tbl} SET attrs = ? WHERE id = ?`, [JSON.stringify(a), r.id]);
+        }
+        await t.run('UPDATE rm_categories SET fields = ?, show_mfg = ?, show_exp = ? WHERE id = ?', [JSON.stringify(fields), mfg, exp, c.id]);
+        report.push(`${n}: ${fields.length} fields`);
+      }
+      await t.run("INSERT INTO settings (key, value) VALUES ('grn_fields_v2', ?) ON CONFLICT (key) DO NOTHING", [report.join('; ').slice(0, 900)]);
+    });
     const cats = await db.all('SELECT id, name FROM rm_categories');
     const byName = new Map(cats.map(c => [c.name, c.id]));
     for (const m of await db.all('SELECT id, name FROM materials WHERE category_id IS NULL')) {
@@ -154,23 +206,27 @@ function register(app, deps) {
   const balanceOf = async (q, itemId) => round3(Number((await q.get('SELECT COALESCE(SUM(qty), 0) AS b FROM rm_ledger WHERE stock_item_id = ?', [itemId])).b) || 0);
   const BAL = '(SELECT COALESCE(SUM(l.qty), 0) FROM rm_ledger l WHERE l.stock_item_id = i.id)';
   // Rolls / bags / boxes left in one stock item: its count × the share of its weight still there (e.g. 40 bags, 925 of 1000 kg → 37).
-  const pkgsLeft = (it, bal) => { const n = Number(it.pkg_count) || 1, q = Number(it.qty_in) || 0; return q > 0 ? Math.round(n * Math.max(bal, 0) / q * 100) / 100 : 0; };
+  // A count of 0 means the rolls were not counted (a lot brought in from a stock sheet).
+  const pkgsLeft = (it, bal) => { const n = it.pkg_count === null || it.pkg_count === undefined ? 1 : Number(it.pkg_count), q = Number(it.qty_in) || 0; return q > 0 && n > 0 ? Math.round(n * Math.max(bal, 0) / q * 100) / 100 : 0; };
 
   // ================= Masters =================
   app.get('/api/inv/meta', auth, wrap(async (req, res) => {
     res.json({
       categories: (await db.all('SELECT * FROM rm_categories ORDER BY sort, name')).map(c => ({ ...c, fields: J(c.fields, []) })),
       locations: await db.all('SELECT * FROM inv_locations ORDER BY active DESC, sort, name'),
-      suppliers: await db.all('SELECT id, name, gstin, active FROM suppliers ORDER BY active DESC, name'),
-      materials: await db.all('SELECT id, name, unit, category_id, min_stock, stock_unit, pkg_wt, active FROM materials ORDER BY active DESC, name'),
+      suppliers: await db.all('SELECT id, name, gstin, vendor_code, active FROM suppliers ORDER BY active DESC, name'),
+      materials: await db.all('SELECT id, name, unit, category_id, min_stock, stock_unit, pkg_wt, extra_limit, pm_kind, active FROM materials ORDER BY active DESC, name'),
+      producers: await db.all('SELECT id, name FROM producers WHERE active = 1 ORDER BY name'),
       stock_units: STOCK_UNITS,
       skus: await db.all(`SELECT k.id, k.code, k.brand, p.name AS product_name, p.size FROM skus k LEFT JOIN products p ON p.id = k.product_id WHERE k.active = 1 ORDER BY k.code`),
-      settings: { issue_from_stock: await setting('inv_issue_from_stock', '0'), po_terms: await setting('inv_po_terms') },
+      settings: { issue_from_stock: await setting('inv_issue_from_stock', '0'), po_terms: await setting('inv_po_terms'), issue_against_allotment: await setting('inv_issue_allot', '0') },
+      loc_kinds: LOC_KINDS, pm_kinds: PM_KINDS,
     });
   }));
   app.put('/api/inv/settings', auth, need('inv_masters'), wrap(async (req, res) => {
     const b = req.body;
     if ('issue_from_stock' in b) await db.run("UPDATE settings SET value = ? WHERE key = 'inv_issue_from_stock'", [b.issue_from_stock ? '1' : '0']);
+    if ('issue_against_allotment' in b) await db.run("INSERT INTO settings (key, value) VALUES ('inv_issue_allot', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [b.issue_against_allotment ? '1' : '0']);
     if ('po_terms' in b) await db.run("UPDATE settings SET value = ? WHERE key = 'inv_po_terms'", [str(b.po_terms, 1500)]);
     await log(db, req.user, 'inv_settings', JSON.stringify(b).slice(0, 500));
     res.json({ ok: true });
@@ -184,6 +240,7 @@ function register(app, deps) {
     if (s.name.length < 2) throw bad('Write the supplier name');
     if (await db.get('SELECT 1 AS x FROM suppliers WHERE lower(name) = lower(?)', [s.name])) throw bad('That supplier already exists');
     const r = await db.run('INSERT INTO suppliers (name, gstin, contact, phone, email, address, created_at) VALUES (?,?,?,?,?,?,?) RETURNING id', [s.name, s.gstin, s.contact, s.phone, s.email, s.address, now()]);
+    if (deps.vendorCodes) await deps.vendorCodes(db);
     await log(db, req.user, 'supplier_added', s.name);
     res.json({ id: r.id });
   }));
@@ -201,7 +258,7 @@ function register(app, deps) {
 
   // Locations (godowns, stores)
   app.post('/api/inv/locations', auth, need('inv_masters'), wrap(async (req, res) => {
-    const name = str(req.body.name, 60), kind = ['rm', 'fg', 'both'].includes(req.body.kind) ? req.body.kind : 'rm';
+    const name = str(req.body.name, 60), kind = LOC_KINDS.includes(req.body.kind) ? req.body.kind : 'rm';
     if (!name) throw bad('Write the location name');
     if (await db.get('SELECT 1 AS x FROM inv_locations WHERE lower(name) = lower(?)', [name])) throw bad('That location already exists');
     const r = await db.run('INSERT INTO inv_locations (name, kind, sort) VALUES (?,?,?) RETURNING id', [name, kind, 99]);
@@ -214,7 +271,7 @@ function register(app, deps) {
     const name = 'name' in req.body ? str(req.body.name, 60) : l.name;
     if (!name) throw bad('Write the location name');
     if (await db.get('SELECT 1 AS x FROM inv_locations WHERE lower(name) = lower(?) AND id != ?', [name, l.id])) throw bad('That location already exists');
-    const kind = ['rm', 'fg', 'both'].includes(req.body.kind) ? req.body.kind : l.kind;
+    const kind = LOC_KINDS.includes(req.body.kind) ? req.body.kind : l.kind;
     const active = 'active' in req.body ? (req.body.active ? 1 : 0) : l.active;
     await db.run('UPDATE inv_locations SET name=?, kind=?, active=? WHERE id=?', [name, kind, active, l.id]);
     await log(db, req.user, 'location_changed', name);
@@ -235,7 +292,7 @@ function register(app, deps) {
       const type = FIELD_TYPES.includes(f.type) ? f.type : 'text';
       const o = { key, label, type, per: f.per === 'pkg' ? 'pkg' : 'lot' };
       if (type === 'select' || type === 'multi') {
-        if (f.source === 'sku' && type === 'multi') o.source = 'sku';
+        if (['sku', 'producer', 'material'].includes(f.source)) o.source = f.source;
         else { o.options = (Array.isArray(f.options) ? f.options : String(f.options || '').split(',')).map(x => str(x, 60)).filter(Boolean).slice(0, 50); if (!o.options.length) throw bad(`${label}: write the choices`); }
       }
       if (str(f.unit, 10)) o.unit = str(f.unit, 10);
@@ -282,7 +339,10 @@ function register(app, deps) {
     const su = 'stock_unit' in req.body ? str(req.body.stock_unit, 20) : m.stock_unit;
     if (su && !STOCK_UNITS.includes(su)) throw bad('Counted in: choose from the list');
     const wt = 'pkg_wt' in req.body ? qty(req.body.pkg_wt, 'Weight of one') : m.pkg_wt;
-    await db.run('UPDATE materials SET category_id = ?, min_stock = ?, stock_unit = ?, pkg_wt = ? WHERE id = ?', [cat, min, su || '', wt, m.id]);
+    const lim = 'extra_limit' in req.body ? qty(req.body.extra_limit, 'Extra issue limit') : m.extra_limit;
+    const pmk = 'pm_kind' in req.body ? str(req.body.pm_kind, 10) : m.pm_kind;
+    if (!PM_KINDS.includes(pmk || '')) throw bad('Packing material kind: choose from the list');
+    await db.run('UPDATE materials SET category_id = ?, min_stock = ?, stock_unit = ?, pkg_wt = ?, extra_limit = ?, pm_kind = ? WHERE id = ?', [cat, min, su || '', wt, lim, pmk || '', m.id]);
     await log(db, req.user, 'material_changed', `${m.name}: category, counted in ${su || 'category unit'}${wt ? `, ${wt} ${m.unit} each` : ''}, minimum stock ${min ?? '—'}`);
     res.json({ ok: true });
   }));
@@ -542,8 +602,8 @@ function register(app, deps) {
     const g = await q.get(`SELECT g.*, s.name AS supplier_name, p.doc_no AS po_no, l.name AS location_name FROM grns g LEFT JOIN suppliers s ON s.id = g.supplier_id
       LEFT JOIN purchase_orders p ON p.id = g.po_id LEFT JOIN inv_locations l ON l.id = g.location_id WHERE g.id = ?`, [gid]);
     if (!g) return null;
-    g.lines = await q.all(`SELECT gl.*, m.name AS material_name, m.unit AS m_unit, c.id AS category_id, c.name AS category, ${PU} AS pkg_name, c.fields, c.show_mfg, c.show_exp, f.name AS coa_name
-      FROM grn_lines gl JOIN materials m ON m.id = gl.material_id LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN inv_files f ON f.id = gl.coa_file_id WHERE gl.grn_id = ? ORDER BY gl.id`, [gid]);
+    g.lines = await q.all(`SELECT gl.*, m.name AS material_name, m.unit AS m_unit, m.pm_kind, c.id AS category_id, c.name AS category, ${PU} AS pkg_name, c.fields, c.show_mfg, c.show_exp, f.name AS coa_name, rf.name AS rolls_file_name
+      FROM grn_lines gl JOIN materials m ON m.id = gl.material_id LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN inv_files f ON f.id = gl.coa_file_id LEFT JOIN inv_files rf ON rf.id = gl.rolls_file_id WHERE gl.grn_id = ? ORDER BY gl.id`, [gid]);
     for (const l of g.lines) {
       l.attrs = J(l.attrs, {}); l.fields = J(l.fields, []);
       l.items = await q.all(`SELECT i.*, ${BAL} AS balance, (SELECT COUNT(*) FROM rm_ledger x WHERE x.stock_item_id = i.id AND x.ref_type NOT IN ('grn','opening','qc_reject')) AS moves
@@ -584,7 +644,19 @@ function register(app, deps) {
     if (!can(req.user, opening ? 'stock_move' : 'grn')) throw bad("You don't have access to this. Ask the admin.");
     const loc = await db.get('SELECT id FROM inv_locations WHERE id = ? AND active = 1', [id(b.location_id)]);
     if (!loc) throw bad('Choose where the material is kept');
-    let supplierId = id(b.supplier_id), po = null;
+    let supplierId = id(b.supplier_id), po = null, gate = null;
+    if (!opening && id(b.gate_id)) {
+      gate = await db.get('SELECT * FROM gate_entries WHERE id = ?', [id(b.gate_id)]);
+      if (!gate || gate.cancelled_at) throw bad('That gate entry is not open');
+      if (gate.status === 'awaiting') throw bad(`Gate entry ${gate.doc_no} is waiting for approval (no PO)`);
+      if (gate.status === 'grn') throw bad(`Gate entry ${gate.doc_no} already has a GRN`);
+      if (gate.status === 'rejected') throw bad(`Unloading on gate entry ${gate.doc_no} was not approved`);
+      if (!id(b.po_id) && gate.po_id) b.po_id = gate.po_id;
+      if (!supplierId) supplierId = gate.supplier_id;
+      if (!str(b.vehicle_no, 30)) b.vehicle_no = gate.vehicle_no;
+      if (!str(b.invoice_no, 60)) b.invoice_no = gate.invoice_no;
+      if (!id(b.po_id) && str(b.remarks, 400).length < 3) b.remarks = `Unloading without PO approved on gate entry ${gate.doc_no}`;
+    }
     if (!opening) {
       if (id(b.po_id)) {
         po = await poFull(db, id(b.po_id));
@@ -614,17 +686,20 @@ function register(app, deps) {
         if (!items.length) throw bad(`${label}: enter at least one ${(m.pkg_name || 'item').toLowerCase()} with its quantity`);
         const tot = items.reduce((a, x) => a + x.qty, 0);
         if (poLine && tot > (poLine.pending * 1.1) + 1e-6 && str(l.remarks, 200).length < 3) throw bad(`${label}: ${round3(tot)} is more than 10 % above what is pending on the PO (${poLine.pending}). Write the reason in the line remarks.`);
-        lines.push({ m, poLine, attrs, items, lot_no: str(l.lot_no, 60), mfg: dateOrNull(l.mfg_date, label + ': Mfg date'), exp: dateOrNull(l.exp_date, label + ': Expiry date'), rate: qty(l.rate, label + ': rate', 1e7), remarks: str(l.remarks, 200), coa: id(l.coa_file_id) });
+        const ppk = qty(l.pcs_per_kg, label + ': pcs in 1 kg', 1e7);
+        if (m.pm_kind && ['pouch', 'inner', 'outer'].includes(m.pm_kind) && !ppk) throw bad(`${label}: write how many pcs are in 1 kg (packing material is kept in kg and pcs)`);
+        lines.push({ m, poLine, attrs, items, lot_no: str(l.lot_no, 60), mfg: dateOrNull(l.mfg_date, label + ': Mfg date'), exp: dateOrNull(l.exp_date, label + ': Expiry date'), rate: qty(l.rate, label + ': rate', 1e7), remarks: str(l.remarks, 200), coa: id(l.coa_file_id), ppk, rolls_file: id(l.rolls_file_id) });
       }
       if (!lines.length) throw bad('Add at least one material');
       const no = opening ? await nextNo(t, 'opn_seq', 'OPN-', 'grns', 'doc_no') : await nextNo(t, 'grn_seq', 'GRN-', 'grns', 'doc_no');
-      const g = await t.run(`INSERT INTO grns (doc_no, kind, doc_date, supplier_id, po_id, invoice_no, invoice_date, vehicle_no, transporter, location_id, remarks, status, created_by, created_at, qc_by, qc_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, [no, opening ? 'opening' : 'grn', docDate, supplierId, po ? po.id : null, str(b.invoice_no, 60), dateOrNull(b.invoice_date, 'Invoice date'),
-        str(b.vehicle_no, 30).toUpperCase(), str(b.transporter, 80), loc.id, str(b.remarks, 400), opening ? 'qc_done' : 'qc_pending', req.user.id, now(), opening ? req.user.id : null, opening ? now() : null]);
+      const g = await t.run(`INSERT INTO grns (doc_no, kind, doc_date, supplier_id, po_id, invoice_no, invoice_date, vehicle_no, transporter, location_id, remarks, status, created_by, created_at, qc_by, qc_at, gate_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, [no, opening ? 'opening' : 'grn', docDate, supplierId, po ? po.id : null, str(b.invoice_no, 60), dateOrNull(b.invoice_date, 'Invoice date'),
+        str(b.vehicle_no, 30).toUpperCase(), str(b.transporter, 80), loc.id, str(b.remarks, 400), opening ? 'qc_done' : 'qc_pending', req.user.id, now(), opening ? req.user.id : null, opening ? now() : null, gate ? gate.id : null]);
+      if (gate) await t.run("UPDATE gate_entries SET status = 'grn', grn_id = ? WHERE id = ?", [g.id, gate.id]);
       let count = 0;
       for (const l of lines) {
-        const gl = await t.run(`INSERT INTO grn_lines (grn_id, po_line_id, material_id, unit, lot_no, mfg_date, exp_date, attrs, rate, coa_file_id, coa_ok, remarks) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
-          [g.id, l.poLine ? l.poLine.id : null, l.m.id, l.m.unit, l.lot_no, l.mfg, l.exp, JSON.stringify(l.attrs), l.rate ?? (l.poLine ? l.poLine.rate : null), l.coa, l.coa ? 1 : 0, l.remarks]);
+        const gl = await t.run(`INSERT INTO grn_lines (grn_id, po_line_id, material_id, unit, lot_no, mfg_date, exp_date, attrs, rate, coa_file_id, coa_ok, remarks, pcs_per_kg, rolls_file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+          [g.id, l.poLine ? l.poLine.id : null, l.m.id, l.m.unit, l.lot_no, l.mfg, l.exp, JSON.stringify(l.attrs), l.rate ?? (l.poLine ? l.poLine.rate : null), l.coa, l.coa ? 1 : 0, l.remarks, l.ppk, l.rolls_file]);
         for (const it of l.items) {
           const code = await newItemCode(t);
           const si = await t.run(`INSERT INTO stock_items (code, material_id, grn_id, grn_line_id, supplier_id, location_id, pkg_no, pkg_count, qty_in, attrs, qc_status, qc_by, qc_at, created_at)
@@ -649,6 +724,7 @@ function register(app, deps) {
       await t.run("DELETE FROM rm_ledger WHERE stock_item_id IN (SELECT id FROM stock_items WHERE grn_id = ?)", [g.id]);
       await t.run("UPDATE stock_items SET qc_status = 'cancelled' WHERE grn_id = ?", [g.id]);
       await t.run("UPDATE grns SET cancelled_at=?, cancelled_by=?, cancel_reason=?, status='cancelled' WHERE id=?", [now(), req.user.id, reason, g.id]);
+      if (g.gate_id) await t.run("UPDATE gate_entries SET status = 'open', grn_id = NULL WHERE id = ? AND grn_id = ?", [g.gate_id, g.id]);
       await log(t, req.user, 'grn_cancelled', `${g.doc_no} · ${reason}`);
     });
     res.json({ ok: true });
@@ -657,7 +733,7 @@ function register(app, deps) {
   // COA copies (PDF or photo, up to 5 MB, kept in the database)
   app.post('/api/inv/files', auth, needAny('grn', 'qc', 'stock_move'), wrap(async (req, res) => {
     const name = str(req.body.name, 120) || 'file', mime = str(req.body.mime, 80) || 'application/octet-stream', data = String(req.body.data || '');
-    if (!/^(application\/pdf|image\/(png|jpe?g|webp|heic))$/.test(mime)) throw bad('Only PDF or photo files');
+    if (!/^(application\/pdf|image\/(png|jpe?g|webp|heic)|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel|text\/csv)$/.test(mime)) throw bad('Only PDF, photo or Excel files');
     const size = Math.floor(data.length * 3 / 4);
     if (!data || size > 5 * 1024 * 1024) throw bad('The file must be under 5 MB');
     if (!/^[A-Za-z0-9+/=]+$/.test(data)) throw bad('Bad file');
@@ -730,12 +806,15 @@ function register(app, deps) {
     const cnt = new Map();
     for (const it of await db.all(`SELECT i.material_id, i.pkg_count, i.qty_in, ${BAL} AS bal FROM stock_items i
         WHERE i.qc_status = 'accepted' ${loc ? 'AND i.location_id = ' + loc : ''} AND ${BAL} > 0.0005`)) {
-      const left = pkgsLeft(it, Number(it.bal)), c = cnt.get(it.material_id) || { units: 0, part: 0 };
+      const c = cnt.get(it.material_id) || { units: 0, part: 0, uncounted: 0, uncounted_kg: 0 };
+      if (Number(it.pkg_count) === 0) { c.uncounted += 1; c.uncounted_kg += Number(it.bal); cnt.set(it.material_id, c); continue; }
+      const left = pkgsLeft(it, Number(it.bal));
       c.units += Math.ceil(left - 1e-6); if (Math.abs(left - Math.round(left)) > 0.01) c.part += 1;
       cnt.set(it.material_id, c);
     }
     res.json(rows.map(r => ({ ...r, available: round3(Number(r.available) || 0), in_qc: round3(Number(r.in_qc) || 0), item_count: Number(r.item_count) || 0,
       units: (cnt.get(r.material_id) || {}).units || 0, part_units: (cnt.get(r.material_id) || {}).part || 0,
+      uncounted: (cnt.get(r.material_id) || {}).uncounted || 0, uncounted_kg: round3((cnt.get(r.material_id) || {}).uncounted_kg || 0),
       low: r.min_stock != null && (Number(r.available) || 0) < r.min_stock })));
   }));
   // Rolls / bags / boxes with their balance.
@@ -806,17 +885,23 @@ function register(app, deps) {
 
   // ================= Transfers and adjustments =================
   app.get('/api/inv/docs', auth, needAny('stock_view', 'stock_move'), wrap(async (req, res) => {
-    const rows = await db.all(`SELECT d.*, fl.name AS from_name, tl.name AS to_name, (SELECT COUNT(*) FROM stock_doc_lines x WHERE x.doc_id = d.id) AS line_count
-      FROM stock_docs d LEFT JOIN inv_locations fl ON fl.id = d.from_location_id LEFT JOIN inv_locations tl ON tl.id = d.to_location_id ORDER BY d.id DESC LIMIT 300`);
+    const kinds = String(req.query.kind || '').split(',').filter(k => ['transfer', 'adjust', 'issue', 'return'].includes(k));
+    const rows = await db.all(`SELECT d.*, fl.name AS from_name, tl.name AS to_name, mc.name AS machine, (SELECT COUNT(*) FROM stock_doc_lines x WHERE x.doc_id = d.id) AS line_count,
+        (SELECT COALESCE(SUM(x.qty),0) FROM stock_doc_lines x WHERE x.doc_id = d.id) AS total_qty
+      FROM stock_docs d LEFT JOIN inv_locations fl ON fl.id = d.from_location_id LEFT JOIN inv_locations tl ON tl.id = d.to_location_id LEFT JOIN machines mc ON mc.id = d.machine_id
+      ${kinds.length ? `WHERE d.kind IN (${kinds.map(k => `'${k}'`).join(',')})` : ''} ORDER BY d.doc_date DESC, d.id DESC LIMIT 400`);
     for (const r of rows) r.created_by_name = await nameOf(r.created_by);
     res.json(rows);
   }));
   app.get('/api/inv/docs/:id', auth, needAny('stock_view', 'stock_move'), wrap(async (req, res) => {
-    const d = await db.get(`SELECT d.*, fl.name AS from_name, tl.name AS to_name FROM stock_docs d LEFT JOIN inv_locations fl ON fl.id = d.from_location_id LEFT JOIN inv_locations tl ON tl.id = d.to_location_id WHERE d.id = ?`, [id(req.params.id)]);
+    const d = await db.get(`SELECT d.*, fl.name AS from_name, tl.name AS to_name, mc.name AS machine FROM stock_docs d LEFT JOIN inv_locations fl ON fl.id = d.from_location_id LEFT JOIN inv_locations tl ON tl.id = d.to_location_id LEFT JOIN machines mc ON mc.id = d.machine_id WHERE d.id = ?`, [id(req.params.id)]);
     if (!d) return res.status(404).json({ error: 'Not found' });
     d.lines = await db.all(`SELECT x.*, i.code, i.pkg_no, m.name AS material_name, m.unit, n.code AS new_code FROM stock_doc_lines x JOIN stock_items i ON i.id = x.stock_item_id
       JOIN materials m ON m.id = i.material_id LEFT JOIN stock_items n ON n.id = x.new_item_id WHERE x.doc_id = ? ORDER BY x.id`, [d.id]);
     d.created_by_name = await nameOf(d.created_by); d.decided_by_name = await nameOf(d.decided_by);
+    d.payload = J(d.payload, null);
+    d.approvals = await db.all("SELECT a.*, u.name AS decided_by_name FROM approvals a LEFT JOIN users u ON u.id = a.decided_by WHERE a.ref_type = 'stock_doc' AND a.ref_id = ? ORDER BY a.id", [d.id]);
+    if (d.allotment_id) d.allotment = await db.get(`SELECT a.*, p.doc_no AS plan_no, k.code AS sku_code FROM allotments a JOIN plans p ON p.id = a.plan_id JOIN plan_lines pl ON pl.id = a.plan_line_id LEFT JOIN skus k ON k.id = pl.sku_id WHERE a.id = ?`, [d.allotment_id]);
     res.json(d);
   }));
   // Transfer: whole rolls move; part of a lot (e.g. 10 of 40 bags) becomes a new item at the new place.
@@ -850,7 +935,7 @@ function register(app, deps) {
           const per = r.it.qty_in ? (Number(r.it.pkg_count) || 1) / r.it.qty_in : 0;
           newItem = (await t.run(`INSERT INTO stock_items (code, parent_id, material_id, grn_id, grn_line_id, supplier_id, location_id, pkg_no, pkg_count, qty_in, attrs, qc_status, qc_note, qc_by, qc_at, created_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, [code, r.it.id, r.it.material_id, r.it.grn_id, r.it.grn_line_id, r.it.supplier_id, to.id, r.it.pkg_no,
-            Math.max(1, Math.round(r.q * per)), r.q, r.it.attrs, r.it.qc_status, r.it.qc_note, r.it.qc_by, r.it.qc_at, now()])).id;
+            Number(r.it.pkg_count) === 0 ? 0 : Math.max(1, Math.round(r.q * per)), r.q, r.it.attrs, r.it.qc_status, r.it.qc_note, r.it.qc_by, r.it.qc_at, now()])).id;
           await post(t, r.it.id, -r.q, 'split_out', d.id, no, todayIST(), req.user, 'to ' + code);
           await post(t, newItem, r.q, 'split_in', d.id, no, todayIST(), req.user, 'from ' + r.it.code);
         }
@@ -983,7 +1068,359 @@ function register(app, deps) {
     res.json(out);
   }));
 
-  return { syncMove };
+  // ================= Issue to machine (no production order) =================
+  // A store issue slip (ISU-) or return slip (RTN-) by date and line: material out of (or back onto) a roll.
+  // Used for the daily store entries and for stock sheets brought in from Excel.
+  const DIRECT = { issue: { prefix: 'ISU-', seq: 'isu_seq', label: 'Issue to machine' }, return: { prefix: 'RTN-', seq: 'rtn_seq', label: 'Return from machine' } };
+  const docDateOk = (user, v) => {
+    const d = str(v, 10) || todayIST();
+    if (!isDate(d) || d > todayIST()) throw bad('Choose the date (not in the future)');
+    const days = Math.round((Date.parse(todayIST()) - Date.parse(d)) / 864e5);
+    if (days > 7 && !can(user, 'stock_approve')) throw bad('Entries older than 7 days need someone who can approve stock adjustments');
+    return d;
+  };
+  // Taken by direct issues and not yet brought back, for one roll.
+  const directOut = async (q, itemId, notDoc = 0) => -round3(Number((await q.get(`SELECT COALESCE(SUM(qty),0) AS q FROM rm_ledger WHERE stock_item_id = ? AND ref_type IN ('issue','return') AND ref_id != ?`, [itemId, notDoc])).q) || 0);
+  // BOM need of a shift allotment per material (allotted pcs × BOM per 1000 × (1 + wastage %)), and what was issued against it.
+  async function allotmentNeed(q, allotId, notDoc = 0) {
+    const a = await q.get(`SELECT a.*, k.product_id, k.code AS sku_code, m.name AS machine FROM allotments a JOIN plan_lines pl ON pl.id = a.plan_line_id
+      LEFT JOIN skus k ON k.id = pl.sku_id LEFT JOIN machines m ON m.id = a.machine_id WHERE a.id = ?`, [allotId]);
+    if (!a) return null;
+    const bom = a.product_id ? await q.all('SELECT b.material_id, b.qty_per_1000, b.wastage_pct, mt.name, mt.unit, mt.extra_limit FROM bom_lines b JOIN materials mt ON mt.id = b.material_id WHERE b.product_id = ?', [a.product_id]) : [];
+    const issued = await q.all(`SELECT i.material_id, SUM(-l.qty) AS q FROM rm_ledger l JOIN stock_docs d ON d.id = l.ref_id AND l.ref_type IN ('issue','return')
+      JOIN stock_items i ON i.id = l.stock_item_id WHERE d.allotment_id = ? AND d.status = 'done' AND d.id != ? GROUP BY i.material_id`, [allotId, notDoc]);
+    const iss = new Map(issued.map(r => [r.material_id, round3(Number(r.q) || 0)]));
+    a.materials = bom.map(b => ({ material_id: b.material_id, name: b.name, unit: b.unit, extra_limit: b.extra_limit,
+      need: round3(Number(a.pcs) * (Number(b.qty_per_1000) || 0) / 1000 * (1 + (Number(b.wastage_pct) || 0) / 100)), issued: iss.get(b.material_id) || 0 }));
+    return a;
+  }
+  const APPROVAL_LABEL = { qc_hold_issue: 'Issue before QC (emergency)', over_limit_issue: 'Issue above the extra limit' };
+  const canApprove = async (q, user, kind) => !!(user && (user.is_super || await q.get('SELECT 1 AS x FROM approvers WHERE kind = ? AND user_id = ?', [kind, user.id])));
+  // Check an issue / return slip. Returns the rows and the approvals it needs (emergency issue before QC, issue above the limit).
+  async function directCheck(t, user, b, importId, notDoc = 0) {
+    const K = DIRECT[b.kind]; if (!K) throw bad('Choose issue or return');
+    const date = importId ? b.doc_date : docDateOk(user, b.doc_date);
+    let allot = null;
+    if (id(b.allotment_id)) {
+      allot = await allotmentNeed(t, id(b.allotment_id), notDoc);
+      if (!allot || allot.cancelled_at) throw bad('That shift allotment is not open');
+      b.machine_id = b.machine_id || allot.machine_id; b.shift = b.shift || allot.shift;
+    } else if (!importId && b.kind === 'issue' && (await setting('inv_issue_allot', '0')) === '1') throw bad('Choose the shift allotment this material is issued for');
+    const machine = b.machine_id ? await t.get('SELECT id, name FROM machines WHERE id = ?', [id(b.machine_id)]) : null;
+    if (b.machine_id && !machine) throw bad('Unknown line');
+    if (allot && machine && machine.id !== allot.machine_id) throw bad(`This allotment is for ${allot.machine}, not ${machine.name}`);
+    const rows = [], needs = new Set(), notes = [];
+    for (const x of Array.isArray(b.items) ? b.items.slice(0, 400) : []) {
+      const it = await t.get('SELECT i.*, m.name AS material_name, m.unit, m.extra_limit FROM stock_items i JOIN materials m ON m.id = i.material_id WHERE i.id = ?', [id(x.id)]); if (!it) continue;
+      const q = qty(x.qty, it.code + ': qty'); if (!q) continue;
+      if (!importId) {
+        if (b.kind === 'issue') {
+          if (it.qc_status === 'pending' || it.qc_status === 'hold') { needs.add('qc_hold_issue'); notes.push(`${it.code} on QC ${it.qc_status}`); }
+          else if (it.qc_status !== 'accepted') throw bad(`${it.code} is not QC accepted (${it.qc_status})`);
+          const bal = await balanceOf(t, it.id);
+          if (q > bal + 1e-6) throw bad(`${it.code}: only ${bal} left`);
+        } else {
+          const out = await directOut(t, it.id, notDoc);
+          if (q > out + 1e-6) throw bad(`${it.code}: ${round3(Math.max(out, 0))} was issued to machine and not yet returned`);
+        }
+      }
+      rows.push({ it, q, remarks: str(x.remarks, 120) });
+    }
+    if (!rows.length) throw bad('Enter the quantity for at least one roll');
+    // Above the BOM need of the allotment by more than the material's limit → approval.
+    if (allot && b.kind === 'issue' && !importId) for (const mt of allot.materials) {
+      const now_ = round3(rows.filter(r => r.it.material_id === mt.material_id).reduce((a, r) => a + r.q, 0)); if (!now_) continue;
+      const over = round3(mt.issued + now_ - mt.need);
+      if (mt.extra_limit !== null && mt.extra_limit !== undefined && over > Number(mt.extra_limit) + 1e-6) { needs.add('over_limit_issue'); notes.push(`${mt.name}: ${round3(mt.issued + now_)} ${mt.unit} vs need ${mt.need} (limit +${mt.extra_limit})`); }
+    }
+    if (needs.size && str(b.reason, 300).length < 3) throw bad(`This issue needs approval (${[...needs].map(k => APPROVAL_LABEL[k]).join(', ')}): write the reason`);
+    return { K, date, machine, allot, rows, needs: [...needs], notes };
+  }
+  async function directPost(t, user, d, rows, kind, date, machine) {
+    for (const r of rows) {
+      await t.run('INSERT INTO stock_doc_lines (doc_id, stock_item_id, qty, remarks) VALUES (?,?,?,?)', [d.id, r.it.id, r.q, r.remarks]);
+      await post(t, r.it.id, kind === 'issue' ? -r.q : r.q, kind, d.id, d.doc_no, date, user, machine ? machine.name : '');
+    }
+  }
+  async function directDoc(t, user, b, importId = null) {
+    const c = await directCheck(t, user, b, importId);
+    // Someone who may approve every approval needed issues at once (recorded as approved by them); otherwise the slip waits.
+    let selfOk = true; for (const k of c.needs) if (!(await canApprove(t, user, k))) selfOk = false;
+    const waiting = c.needs.length && !selfOk;
+    const no = await nextNo(t, c.K.seq, c.K.prefix, 'stock_docs', 'doc_no');
+    const payload = c.needs.length ? JSON.stringify({ emergency: c.needs.includes('qc_hold_issue'), needs: c.needs, notes: c.notes, items: c.rows.map(r => ({ id: r.it.id, qty: r.q, remarks: r.remarks })) }) : null;
+    const d = await t.run(`INSERT INTO stock_docs (doc_no, kind, doc_date, reason, status, machine_id, person, import_id, shift, allotment_id, payload, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+      [no, b.kind, c.date, str(b.remarks, 300), waiting ? 'awaiting' : 'done', c.machine ? c.machine.id : null, str(b.person, 80), importId, str(b.shift, 20), c.allot ? c.allot.id : null, payload, user.id, now()]);
+    d.doc_no = no;
+    for (const k of c.needs) await t.run(`INSERT INTO approvals (kind, ref_type, ref_id, ref_no, details, reason, status, requested_by, requested_at, decided_by, decided_at, decision_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [k, 'stock_doc', d.id, no, c.notes.join('; ').slice(0, 900), str(b.reason, 300), waiting ? 'pending' : 'approved', user.id, now(), waiting ? null : user.id, waiting ? null : now(), waiting ? '' : 'Issued by an authoriser']);
+    if (!waiting) await directPost(t, user, d, c.rows, b.kind, c.date, c.machine);
+    else for (const r of c.rows) await t.run('INSERT INTO stock_doc_lines (doc_id, stock_item_id, qty, remarks) VALUES (?,?,?,?)', [d.id, r.it.id, r.q, r.remarks]);
+    if (!importId) await log(t, user, 'direct_' + b.kind, `${no}${waiting ? ' (waiting for approval)' : ''} · ${c.date}${c.machine ? ' · ' + c.machine.name : ''} · ${c.rows.map(r => `${r.it.code} ${r.q}`).join(', ')}`.slice(0, 900));
+    return d.id;
+  }
+  // An approval of a waiting issue slip was decided: when all are approved the stock moves (checked again now).
+  async function approvalDecided(t, user, ap) {
+    if (ap.ref_type !== 'stock_doc') return;
+    const d = await t.get('SELECT * FROM stock_docs WHERE id = ?', [ap.ref_id]);
+    if (!d || d.status !== 'awaiting') return;
+    const all = await t.all("SELECT status FROM approvals WHERE ref_type = 'stock_doc' AND ref_id = ?", [d.id]);
+    if (all.some(a => a.status === 'rejected')) { await t.run("UPDATE stock_docs SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?", [user.id, now(), d.id]); return; }
+    if (all.some(a => a.status !== 'approved')) return;
+    const pl = J(d.payload, {});
+    const b = { kind: d.kind, doc_date: d.doc_date, machine_id: d.machine_id, shift: d.shift, allotment_id: d.allotment_id, items: pl.items || [], reason: ap.reason || 'approved' };
+    const c = await directCheck(t, { ...user, perms: [...(user.perms || []), 'stock_approve'] }, b, null, d.id);
+    await t.run('DELETE FROM stock_doc_lines WHERE doc_id = ?', [d.id]);
+    await directPost(t, user, d, c.rows, d.kind, d.doc_date, c.machine);
+    await t.run("UPDATE stock_docs SET status = 'done', decided_by = ?, decided_at = ? WHERE id = ?", [user.id, now(), d.id]);
+  }
+  app.get('/api/inv/allotment-need/:id', auth, needAny('issue', 'stock_move', 'plan_view'), wrap(async (req, res) => {
+    const a = await allotmentNeed(db, id(req.params.id));
+    if (!a) return res.status(404).json({ error: 'Not found' });
+    res.json(a);
+  }));
+  app.post('/api/inv/issue', auth, needAny('issue', 'stock_move'), wrap(async (req, res) => {
+    res.json({ id: await db.tx((t) => directDoc(t, req.user, req.body)) });
+  }));
+  app.post('/api/inv/docs/:id/cancel', auth, needAny('issue', 'stock_move'), wrap(async (req, res) => {
+    const d = await db.get('SELECT * FROM stock_docs WHERE id = ?', [id(req.params.id)]);
+    if (!d) return res.status(404).json({ error: 'Not found' });
+    if (!DIRECT[d.kind]) throw bad('Only issue / return slips are cancelled here');
+    if (d.status === 'cancelled') throw bad('Already cancelled');
+    if (d.doc_date !== todayIST() && !can(req.user, 'stock_approve')) throw bad('Only slips of today can be cancelled here. Ask someone who can approve adjustments.');
+    const reason = str(req.body.reason, 300); if (reason.length < 3) throw bad('Write the reason');
+    await db.tx(async (t) => {
+      const mine = await t.all('SELECT stock_item_id, MIN(id) AS first FROM rm_ledger WHERE ref_type = ? AND ref_id = ? GROUP BY stock_item_id', [d.kind, d.id]);
+      await t.run('DELETE FROM rm_ledger WHERE ref_type = ? AND ref_id = ?', [d.kind, d.id]);
+      // A returned roll that was issued again afterwards can't lose its return (it would go below zero).
+      for (const m of mine) {
+        if ((await balanceOf(t, m.stock_item_id)) >= -1e-6) continue;
+        if (await t.get('SELECT 1 AS x FROM rm_ledger WHERE stock_item_id = ? AND id > ? AND qty < 0', [m.stock_item_id, m.first])) throw bad('Some of these rolls have been issued again since. Cancel those slips first.');
+      }
+      await t.run("UPDATE stock_docs SET status = 'cancelled', decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ?", [req.user.id, now(), reason, d.id]);
+      await t.run("UPDATE approvals SET status = 'cancelled' WHERE ref_type = 'stock_doc' AND ref_id = ? AND status = 'pending'", [d.id]);
+      await log(t, req.user, 'direct_cancelled', `${d.doc_no} · ${reason}`);
+    });
+    res.json({ ok: true });
+  }));
+
+  // ================= Stock register: opening, inward and issue date by date, closing =================
+  // Rows are one material + supplier + specification (the lot details that are numbers or choices, e.g. GSM, width,
+  // SSS / SSMMS, HO / HI, sizes). A day's columns show what came in and went out that day.
+  const IN_TYPES = new Set(['grn', 'opening']), OUT_TYPES = new Set(['rm_issue', 'issue']), RET_TYPES = new Set(['rm_return', 'return']);
+  app.get('/api/inv/stock-register', auth, needAny('stock_view', 'stock_move'), wrap(async (req, res) => {
+    const to = isDate(str(req.query.to, 10)) ? req.query.to : todayIST();
+    const from = isDate(str(req.query.from, 10)) ? req.query.from : to.slice(0, 8) + '01';
+    if (from > to) throw bad('"From" is after "To"');
+    const where = ["i.qc_status != 'cancelled'"], p = [];
+    if (id(req.query.category_id)) { where.push('m.category_id = ?'); p.push(id(req.query.category_id)); }
+    if (id(req.query.material_id)) { where.push('m.id = ?'); p.push(id(req.query.material_id)); }
+    if (id(req.query.supplier_id)) { where.push('i.supplier_id = ?'); p.push(id(req.query.supplier_id)); }
+    const items = await db.all(`SELECT i.id, i.material_id, i.supplier_id, i.location_id, i.attrs, gl.attrs AS lot_attrs, gl.remarks AS lot_remarks, m.name AS material_name, m.unit,
+        m.category_id, c.fields, ${PU} AS pkg_name, s.name AS supplier_name, l.name AS location_name
+      FROM stock_items i JOIN materials m ON m.id = i.material_id LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN grn_lines gl ON gl.id = i.grn_line_id
+      LEFT JOIN suppliers s ON s.id = i.supplier_id LEFT JOIN inv_locations l ON l.id = i.location_id WHERE ${where.join(' AND ')}`, p);
+    const byItem = new Map(items.map(i => [i.id, i]));
+    const groups = new Map();
+    const keyOf = (i) => {
+      const f = J(i.fields, []).filter(x => x.per === 'lot' && ['number', 'select', 'multi', 'yesno'].includes(x.type)), a = J(i.lot_attrs, {});
+      const spec = {}; for (const x of f) if (a[x.key] !== undefined && a[x.key] !== '') spec[x.key] = Array.isArray(a[x.key]) ? [...a[x.key]].sort() : a[x.key];
+      return { key: `${i.material_id}|${i.supplier_id || 0}|${JSON.stringify(spec)}`, spec };
+    };
+    for (const i of items) {
+      const { key, spec } = keyOf(i);
+      if (!groups.has(key)) groups.set(key, { material_id: i.material_id, material_name: i.material_name, unit: i.unit, pkg_name: i.pkg_name, category_id: i.category_id,
+        supplier_name: i.supplier_name || '', attrs: spec, notes: new Set(), opening: 0, in: {}, out: {}, ret: {}, other: 0, closing: 0, now: {}, now_total: 0, items: 0 });
+      const g = groups.get(key); g.items++; if (i.lot_remarks) g.notes.add(i.lot_remarks); i.g = g;
+    }
+    if (items.length) {
+      const led = await db.all(`SELECT stock_item_id, qty, ref_type, doc_date FROM rm_ledger WHERE stock_item_id IN (${items.map(i => Number(i.id)).join(',')})`);
+      const today = todayIST();
+      for (const l of led) {
+        const i = byItem.get(l.stock_item_id); if (!i) continue;
+        const g = i.g, q = Number(l.qty) || 0, d = l.doc_date;
+        g.now_total += q; g.now[i.location_name || '—'] = (g.now[i.location_name || '—'] || 0) + q;
+        if (d > to) continue;
+        if (d < from || (l.ref_type === 'opening' && d === from)) g.opening += q;
+        else if (IN_TYPES.has(l.ref_type)) g.in[d] = (g.in[d] || 0) + q;
+        else if (OUT_TYPES.has(l.ref_type)) g.out[d] = (g.out[d] || 0) - q;
+        else if (RET_TYPES.has(l.ref_type)) g.ret[d] = (g.ret[d] || 0) + q;
+        else g.other += q;
+        g.closing += q;
+      }
+      void today;
+    }
+    const r3 = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, round3(v)]).filter(([, v]) => Math.abs(v) > 1e-9));
+    const rows = [...groups.values()].map(g => ({ ...g, notes: [...g.notes].join(', '), opening: round3(g.opening), in: r3(g.in), out: r3(g.out), ret: r3(g.ret), other: round3(g.other),
+      closing: round3(g.closing), now: r3(g.now), now_total: round3(g.now_total) }))
+      .filter(g => Math.abs(g.opening) > 1e-9 || Math.abs(g.closing) > 1e-9 || Object.keys(g.in).length || Object.keys(g.out).length || Object.keys(g.ret).length || Math.abs(g.other) > 1e-9)
+      .sort((a, b) => a.material_name.localeCompare(b.material_name) || a.supplier_name.localeCompare(b.supplier_name) || JSON.stringify(a.attrs).localeCompare(JSON.stringify(b.attrs), undefined, { numeric: true }));
+    const dates = (k) => [...new Set(rows.flatMap(r => Object.keys(r[k])))].sort();
+    res.json({ from, to, today: todayIST(), in_dates: dates('in'), out_dates: dates('out'), ret_dates: dates('ret'), rows });
+  }));
+
+  // ================= Import a stock sheet (Excel) =================
+  // The screen reads the Excel and sends one row per line of the sheet: where used (→ material), supplier, lot details,
+  // opening on the first date, near-machine opening, and inward / issue / return quantities by date.
+  // Opening goes in as opening stock (OPN-), inward as GRNs (QC accepted), issues and returns as issue / return slips.
+  app.post('/api/inv/import-sheet', auth, need('stock_approve'), wrap(async (req, res) => {
+    const b = req.body;
+    const cat = await db.get('SELECT * FROM rm_categories WHERE id = ?', [id(b.category_id)]);
+    if (!cat) throw bad('Choose the RM category');
+    const fields = J(cat.fields, []);
+    const open = str(b.opening_date, 10);
+    if (!isDate(open) || open > todayIST()) throw bad('Choose the opening date');
+    const store = await db.get('SELECT id FROM inv_locations WHERE id = ?', [id(b.store_location_id)]);
+    if (!store) throw bad('Choose the store location');
+    const near = await db.get('SELECT id FROM inv_locations WHERE id = ?', [id(b.near_location_id)]) || store;
+    const rows = Array.isArray(b.rows) ? b.rows.slice(0, 2000) : [];
+    if (!rows.length) throw bad('Nothing to import');
+    const fileName = str(b.file_name, 160);
+    const before = await db.get('SELECT file_name FROM inv_imports WHERE category_id = ? AND opening_date = ? AND undone_at IS NULL', [cat.id, open]);
+    if (before) throw bad(`${cat.name} for this month is already imported (${before.file_name}). To bring in an updated sheet, undo that import first (Earlier imports, below).`);
+    const user = req.user;
+    const out = await db.tx(async (t) => {
+      const imp = (await t.run('INSERT INTO inv_imports (file_name, category_id, opening_date, created_by, created_at) VALUES (?,?,?,?,?) RETURNING id', [fileName, cat.id, open, user.id, now()])).id;
+      const supCache = new Map(), matCache = new Map();
+      const supplierId = async (name) => {
+        const n = str(name, 120); if (!n) return null;
+        const k = n.toLowerCase(); if (supCache.has(k)) return supCache.get(k);
+        let s = await t.get('SELECT id FROM suppliers WHERE lower(name) = ?', [k]);
+        if (!s) s = { id: (await t.run('INSERT INTO suppliers (name, created_at) VALUES (?,?) RETURNING id', [n, now()])).id };
+        supCache.set(k, s.id); return s.id;
+      };
+      const materialId = async (r) => {
+        if (id(r.material_id)) { const m = await t.get('SELECT id, unit FROM materials WHERE id = ?', [id(r.material_id)]); if (m) return m; }
+        const n = str(r.new_material, 120); if (!n) throw bad(`Sheet row ${r.sheet_row}: choose the material for "${r.used_in}"`);
+        if (matCache.has(n.toLowerCase())) return matCache.get(n.toLowerCase());
+        let m = await t.get('SELECT id, unit FROM materials WHERE lower(name) = lower(?)', [n]);
+        if (!m) { m = { id: (await t.run('INSERT INTO materials (name, unit, category_id) VALUES (?,?,?) RETURNING id', [n, 'kg', cat.id])).id, unit: 'kg' }; await log(t, user, 'material_added', n + ' (stock sheet import)'); }
+        matCache.set(n.toLowerCase(), m); return m;
+      };
+      const dated = (list, label, r) => (Array.isArray(list) ? list : []).map(x => {
+        const d = str(x.date, 10), q = Number(x.qty);
+        if (!isDate(d) || d < open || d > todayIST()) throw bad(`Sheet row ${r.sheet_row}: ${label} date ${d} is outside ${open} – today`);
+        if (!Number.isFinite(q)) throw bad(`Sheet row ${r.sheet_row}: ${label} on ${d} is not a number`);
+        return { d, q: round3(q) };
+      }).filter(x => Math.abs(x.q) > 1e-9);
+      // 1) Each sheet row: material, supplier, lot details.
+      const work = [];
+      for (const r of rows) {
+        const m = await materialId(r);
+        let attrs;
+        try { attrs = cleanAttrs(fields.map(f => ({ ...f, req: false })), r.attrs, 'lot', `Sheet row ${r.sheet_row}`); } catch (e) { throw bad(e.message); }
+        work.push({ r, m, attrs, sup: await supplierId(r.supplier), opening: round3(Number(r.opening) || 0), near: round3(Number(r.near) || 0),
+          inward: dated(r.inward, 'inward', r), issue: dated(r.issue, 'issue', r), ret: dated(r.ret, 'return', r), items: [] });
+      }
+      // 2) Opening stock (one OPN- entry): an item per sheet row in the store (even at 0, so issues have a roll to come from), plus near machine.
+      const opnNo = await nextNo(t, 'opn_seq', 'OPN-', 'grns', 'doc_no');
+      const opn = (await t.run(`INSERT INTO grns (doc_no, kind, doc_date, location_id, remarks, status, created_by, created_at, qc_by, qc_at, import_id) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+        [opnNo, 'opening', open, store.id, `Opening from stock sheet ${fileName}`.slice(0, 400), 'qc_done', user.id, now(), user.id, now(), imp])).id;
+      const newItem = async (grnId, glId, w, loc, q, date, ref, refNo) => {
+        const code = await newItemCode(t);
+        const iid = (await t.run(`INSERT INTO stock_items (code, material_id, grn_id, grn_line_id, supplier_id, location_id, pkg_no, pkg_count, qty_in, attrs, qc_status, qc_by, qc_at, created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, [code, w.m.id, grnId, glId, w.sup, loc, 'Stock sheet', 0, Math.max(q, 0), '{}', 'accepted', user.id, now(), now()])).id;
+        if (Math.abs(q) > 1e-9) await post(t, iid, q, ref, grnId, refNo, date, user, 'stock sheet');
+        const it = { id: iid, date, loc, bal: q }; w.items.push(it); return it;
+      };
+      for (const w of work) {
+        const gl = (await t.run(`INSERT INTO grn_lines (grn_id, material_id, unit, attrs, remarks) VALUES (?,?,?,?,?) RETURNING id`, [opn, w.m.id, w.m.unit, JSON.stringify(w.attrs), str(w.r.section, 120)])).id;
+        w.gl = gl;
+        await newItem(opn, gl, w, store.id, w.opening, open, 'opening', opnNo);
+        if (w.near) await newItem(opn, gl, w, near.id, w.near, open, 'opening', opnNo);
+      }
+      // 3) Inward: one GRN per date and supplier, accepted.
+      const inKeys = new Map();
+      for (const w of work) for (const x of w.inward) { const k = `${x.d}|${w.sup || 0}`; if (!inKeys.has(k)) inKeys.set(k, []); inKeys.get(k).push({ w, x }); }
+      let grnCount = 0;
+      for (const [k, list] of [...inKeys].sort()) {
+        const [d, sup] = k.split('|');
+        const no = await nextNo(t, 'grn_seq', 'GRN-', 'grns', 'doc_no');
+        const g = (await t.run(`INSERT INTO grns (doc_no, kind, doc_date, supplier_id, invoice_no, location_id, remarks, status, created_by, created_at, qc_by, qc_at, qc_remarks, import_id)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, [no, 'grn', d, Number(sup) || null, 'As per stock sheet', store.id, `From stock sheet ${fileName}`.slice(0, 400), 'qc_done', user.id, now(), user.id, now(), 'Entered from stock sheet', imp])).id;
+        grnCount++;
+        for (const { w, x } of list) {
+          const gl = (await t.run(`INSERT INTO grn_lines (grn_id, material_id, unit, attrs, remarks) VALUES (?,?,?,?,?) RETURNING id`, [g, w.m.id, w.m.unit, JSON.stringify(w.attrs), str(w.r.section, 120)])).id;
+          await newItem(g, gl, w, store.id, x.q, d, 'grn', no);
+        }
+      }
+      // 4) Issues and returns by date: first in, first out from the rolls of that sheet row that were there on that day.
+      const byDate = new Map();
+      for (const w of work) {
+        for (const x of w.issue) { if (!byDate.has('issue|' + x.d)) byDate.set('issue|' + x.d, []); byDate.get('issue|' + x.d).push({ w, x }); }
+        for (const x of w.ret) { if (!byDate.has('return|' + x.d)) byDate.set('return|' + x.d, []); byDate.get('return|' + x.d).push({ w, x }); }
+      }
+      const negatives = [];
+      const keys = [...byDate.keys()].sort((a, b) => a.split('|')[1].localeCompare(b.split('|')[1]) || (a.startsWith('return') ? 1 : -1));
+      for (const k of keys) {
+        const [kind, d] = k.split('|');
+        const lines = [];
+        for (const { w, x } of byDate.get(k)) {
+          const avail = w.items.filter(i => i.date <= d).sort((a, c) => a.date.localeCompare(c.date) || a.id - c.id);
+          if (kind === 'return' || x.q < 0) {
+            const tgt = avail.find(i => i.loc === store.id) || avail[0] || w.items[0];
+            const q = Math.abs(x.q); tgt.bal += q;
+            lines.push({ id: tgt.id, qty: q, kind: kind === 'return' ? 'return' : 'return' });
+            continue;
+          }
+          let left = x.q;
+          for (const i of avail) { if (left <= 1e-9) break; const take = Math.min(left, Math.max(i.bal, 0)); if (take > 1e-9) { i.bal -= take; left = round3(left - take); lines.push({ id: i.id, qty: round3(take), kind: 'issue' }); } }
+          if (left > 1e-9) { // more issued than the sheet had: take it from the last roll (balance goes below zero, as in the sheet)
+            const i = avail[avail.length - 1] || w.items[0]; i.bal -= left; lines.push({ id: i.id, qty: round3(left), kind: 'issue' });
+            negatives.push(`Sheet row ${w.r.sheet_row} (${w.r.used_in} ${w.r.supplier}): issued ${round3(left)} more than in stock on ${d}`);
+          }
+        }
+        for (const kk of ['issue', 'return']) {
+          const ls = lines.filter(l => l.kind === kk); if (!ls.length) continue;
+          await directDoc(t, user, { kind: kk, doc_date: d, remarks: `From stock sheet ${fileName}`.slice(0, 300), items: ls }, imp);
+        }
+      }
+      // 5) Check: closing per sheet row against the sheet's own closing column.
+      const checks = [];
+      for (const w of work) {
+        const cl = round3(w.items.reduce((a, i) => a + i.bal, 0));
+        const sheet = w.r.sheet_closing === null || w.r.sheet_closing === undefined || w.r.sheet_closing === '' ? null : round3(Number(w.r.sheet_closing));
+        if (sheet === null || Math.abs(sheet - cl) > 0.011) checks.push({ sheet_row: w.r.sheet_row, used_in: w.r.used_in, supplier: w.r.supplier, closing: cl, sheet_closing: sheet });
+      }
+      const summary = { rows: work.length, items: work.reduce((a, w) => a + w.items.length, 0), grns: grnCount, issue_days: keys.filter(k => k.startsWith('issue')).length,
+        closing: round3(work.reduce((a, w) => a + w.items.reduce((x, i) => x + i.bal, 0), 0)), checks, negatives };
+      await t.run('UPDATE inv_imports SET summary = ? WHERE id = ?', [JSON.stringify(summary), imp]);
+      await log(t, user, 'stock_sheet_import', `${fileName} · ${cat.name} · opening ${open} · ${work.length} rows · closing ${summary.closing}`);
+      return { id: imp, ...summary };
+    });
+    res.json(out);
+  }));
+  app.get('/api/inv/imports', auth, needAny('stock_approve', 'stock_view'), wrap(async (req, res) => {
+    const rows = await db.all('SELECT i.*, c.name AS category FROM inv_imports i LEFT JOIN rm_categories c ON c.id = i.category_id ORDER BY i.id DESC LIMIT 50');
+    for (const r of rows) { r.summary = J(r.summary, {}); r.created_by_name = await nameOf(r.created_by); }
+    res.json(rows);
+  }));
+  // Undo: removes everything the import made, if none of its rolls has been used by anything else since.
+  app.post('/api/inv/imports/:id/undo', auth, need('stock_approve'), wrap(async (req, res) => {
+    const imp = await db.get('SELECT * FROM inv_imports WHERE id = ?', [id(req.params.id)]);
+    if (!imp) return res.status(404).json({ error: 'Not found' });
+    if (imp.undone_at) throw bad('Already undone');
+    await db.tx(async (t) => {
+      const grnIds = (await t.all('SELECT id FROM grns WHERE import_id = ?', [imp.id])).map(r => r.id);
+      const docIds = (await t.all('SELECT id FROM stock_docs WHERE import_id = ?', [imp.id])).map(r => r.id);
+      const itemIds = grnIds.length ? (await t.all(`SELECT id FROM stock_items WHERE grn_id IN (${grnIds.join(',')})`)).map(r => r.id) : [];
+      if (itemIds.length) {
+        const ours = `(ref_type IN ('opening','grn') AND ref_id IN (${grnIds.join(',') || 0})) OR (ref_type IN ('issue','return') AND ref_id IN (${docIds.join(',') || 0}))`;
+        const other = await t.get(`SELECT COUNT(*) AS cnt FROM rm_ledger WHERE stock_item_id IN (${itemIds.join(',')}) AND NOT (${ours})`);
+        if (Number(other.cnt)) throw bad('Some of this stock has been used since (issue slips, transfers or adjustments). Cancel those first.');
+        if (await t.get(`SELECT 1 AS x FROM stock_items WHERE parent_id IN (${itemIds.join(',')})`)) throw bad('Some rolls were split by a transfer. Undo is not possible.');
+        await t.run(`DELETE FROM rm_ledger WHERE stock_item_id IN (${itemIds.join(',')})`);
+        await t.run(`DELETE FROM stock_items WHERE id IN (${itemIds.join(',')})`);
+      }
+      if (docIds.length) { await t.run(`DELETE FROM stock_doc_lines WHERE doc_id IN (${docIds.join(',')})`); await t.run(`DELETE FROM stock_docs WHERE id IN (${docIds.join(',')})`); }
+      if (grnIds.length) { await t.run(`DELETE FROM grn_lines WHERE grn_id IN (${grnIds.join(',')})`); await t.run(`DELETE FROM grns WHERE id IN (${grnIds.join(',')})`); }
+      await t.run('UPDATE inv_imports SET undone_at = ?, undone_by = ? WHERE id = ?', [now(), req.user.id, imp.id]);
+      await log(t, req.user, 'stock_sheet_undone', `${imp.file_name} · ${grnIds.length} entries, ${docIds.length} slips, ${itemIds.length} items removed`);
+    });
+    res.json({ ok: true });
+  }));
+
+  return { syncMove, approvalDecided, allotmentNeed, canApprove, post, balanceOf };
 }
 
 module.exports = { register };

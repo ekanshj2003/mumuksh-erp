@@ -1,7 +1,7 @@
 // Service worker: keeps the app's screens on the device so it opens fast like an installed app.
 // Data (/api) is never cached — slips and BOMs always come live from the server.
-const CACHE = 'mumuksh-erp-v22';
-const SHELL = ['/', '/index.html', '/app.js', '/downtime.js', '/people.js', '/inventory.js', '/production.js', '/purchase.js', '/styles.css', '/print.html', '/print-move.html', '/print-inv.html', '/print-po.html', '/print.css', '/logo.png', '/offline.html',
+const CACHE = 'mumuksh-erp-v23';
+const SHELL = ['/', '/index.html', '/app.js', '/downtime.js', '/people.js', '/inventory.js', '/production.js', '/purchase.js', '/process.js', '/styles.css', '/print.html', '/print-move.html', '/print-inv.html', '/print-po.html', '/print.css', '/logo.png', '/offline.html',
   '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

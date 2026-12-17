@@ -64,10 +64,17 @@ const ROUTE_PERMS = {
   po: ['po_view', 'po'], 'po-new': ['po'], 'po-view': ['po_view', 'po', 'grn'],
   grn: ['grn_view', 'grn', 'qc', 'stock_move'], 'grn-new': ['grn', 'stock_move'], 'grn-view': ['grn_view', 'grn', 'qc', 'stock_view'], qc: ['qc'],
   stock: ['stock_view', 'stock_move'], item: ['stock_view', 'stock_move', 'issue', 'qc'], preg: ['stock_view', 'po_view'],
-  smove: ['stock_view', 'stock_move'], 'smove-new': ['stock_move'], 'smove-view': ['stock_view', 'stock_move'], 'inv-masters': ['inv_masters'],
+  smove: ['stock_view', 'stock_move'], 'smove-new': ['stock_move'], sreg: ['stock_view', 'stock_move'], sissue: ['issue', 'stock_move'], simport: ['stock_approve'], 'smove-view': ['stock_view', 'stock_move'], 'inv-masters': ['inv_masters'],
   'prd-new': ['prod', 'sorting'], prd: ['prod_view', 'prod', 'sorting'], 'prd-view': ['prod_view', 'prod', 'sorting'], 'prd-report': ['prod_reports'],
   fg: ['fg_view', 'fg_move'], 'fg-led': ['fg_view', 'fg_move'], fgdocs: ['fg_view', 'fg_move'], 'fgdoc-new': ['fg_move', 'fg_adjust'], fgdoc: ['fg_view', 'fg_move'], 'fg-pack': ['fg_masters'],
   masters: ['masters'], bom: ['bom'], materials: ['materials'], users: ['users'], activity: ['activity'], settings: ['settings'], password: ['__super'],
+  // Process modules (17-12-2026)
+  gate: ['gate_view', 'gate'], bills: ['bill_view', 'bill'], 'bill-new': ['bill'], 'bill-view': ['bill_view', 'bill'], qcr: ['qc', 'grn_view'],
+  plans: ['plan_view', 'plan_make', 'plan_approve'], 'plan-new': ['plan_make'], 'plan-view': ['plan_view', 'plan_make', 'plan_approve'], 'ind-plan': ['indent'],
+  prr: ['prr_view', 'prr'], 'prr-new': ['prr', 'prr_edit'], floor: ['prr_view', 'prr', 'pack_view', 'pack', 'ccheck', 'yard'], cons: ['cons_view', 'prr_view'], pmrec: ['cons_view', 'pack_view'],
+  pkr: ['pack_view', 'pack', 'ccheck', 'yard'], 'pkr-new': ['pack'], 'mpack-new': ['pack'], 'sort-new': ['pack'], 'ccheck-new': ['ccheck'], 'scrap-new': ['yard'], bales: ['pack_view', 'yard', 'sales_view'], 'bale-new': ['yard'],
+  stockall: ['stock_all'], so: ['sales_view', 'sales', 'sales_invoice', 'sales_payment', 'sales_do'], 'so-new': ['sales'], 'so-view': ['sales_view', 'sales', 'sales_invoice', 'sales_payment', 'sales_do'],
+  'proc-setup': ['proc_setup'],
 };
 const canRoute = (k) => !ROUTE_PERMS[k] || ROUTE_PERMS[k].some(p => p === '__super' ? isAdmin() : canDo(p));
 
@@ -94,16 +101,20 @@ function renderNav() {
       ['dt-faults', canDo('fault_approve') ? 'Fault requests' : 'Request a fault'], ['dt-import', 'Import from Excel']],
     rm: [['new', '+ New order'], ['slips', 'Orders & slips'], ['consumption', 'Consumption']],
     people: [['roster', 'Shift roster']],
-    inv: [['ind', 'Indents'], ['po', 'Purchase orders'], ['grn', 'Inward (GRN)'], ['qc', 'QC'], ['stock', 'RM stock'], ['preg', 'Purchase register'],
-      ['smove', 'Transfers & adjustments'], ['inv-masters', 'Suppliers & setup']],
-    prod: [['prd-new', '+ Production entry'], ['prd', 'Entries'], ['prd-report', 'Report']],
-    fg: [['fg', 'FG stock'], ['fgdocs', 'Dispatch & movements'], ['fg-pack', 'Pack sizes']],
-    masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['users', 'Users & access'], ['activity', 'Activity'], ['settings', 'Settings']],
+    inv: [['ind', 'Indents'], ['po', 'Purchase orders'], ['gate', 'Gate entry'], ['grn', 'Inward (GRN)'], ['qc', 'QC'], ['bills', 'Bill match'], ['stock', 'RM stock'], ['sreg', 'Stock register (date-wise)'],
+      ['sissue', 'Issue to machine'], ['preg', 'Purchase register'], ['smove', 'Transfers & adjustments'], ['simport', 'Import stock sheet'], ['inv-masters', 'Suppliers & setup']],
+    plan: [['plans', 'Monthly & confirmed plans']],
+    prod: [['prr-new', '+ Production report'], ['prr', 'Shift reports'], ['prd-new', '+ Production entry (old)'], ['prd', 'Entries'], ['prd-report', 'Report'], ['cons', 'RM consumption'], ['pmrec', 'Packing material check']],
+    pack: [['pkr-new', '+ Packing report'], ['pkr', 'Packing, sorting & yard'], ['ccheck-new', 'C grade check'], ['scrap-new', '+ Scrap entry'], ['bales', 'Bales'], ['stockall', 'Stock as on date']],
+    fg: [['fg', 'FG stock'], ['fgdocs', 'Dispatch & movements'], ['fg-pack', 'Pack sizes'], ['stockall', 'Stock as on date']],
+    sales: [['so-new', '+ Sales order'], ['so', 'Orders & dispatch']],
+    masters: [['masters', 'Lines & people'], ['bom', 'BOM'], ['materials', 'Materials'], ['proc-setup', 'Process setup'], ['users', 'Users & access'], ['activity', 'Activity'], ['settings', 'Settings']],
   };
   for (const k in links) links[k] = links[k].filter(l => canRoute(l[0]));
   let pageLabel = '';
   const icon = (k) => { const s = h('span', { class: 'mi' }); s.innerHTML = MOD_ICON[k]; return s; };
-  const items = [h('a', { href: '#/home', class: 'navtop' + (cur === 'home' ? ' active' : '') }, icon('home'), 'Dashboard')];
+  const items = [h('a', { href: '#/home', class: 'navtop' + (cur === 'home' ? ' active' : '') }, icon('home'), 'Dashboard'),
+    h('a', { href: '#/approvals', class: 'navtop' + (cur === 'approvals' ? ' active' : '') }, icon('approvals'), 'Approvals', h('span', { class: 'navbadge', id: 'apprBadge', hidden: !state.apprCount }, String(state.apprCount || '')))];
   for (const k of mods) {
     const open = k === mod;
     items.push(h('a', { href: '#/' + modHome(k), class: 'modhead' + (open ? ' open' : ''), style: `--mc:${MOD_COLOR[k][0]};--mcl:${MOD_COLOR[k][1]}` },
@@ -126,6 +137,11 @@ function renderNav() {
     : [h('b', {}, cur === 'home' ? 'Dashboard' : '')]).filter(Boolean));
   document.getElementById('pwLink').hidden = !isAdmin();
   document.getElementById('dlBtn').hidden = isInstalled();
+  // Approvals waiting for this person (checked at most once a minute).
+  if (!state.apprAt || Date.now() - state.apprAt > 60000) {
+    state.apprAt = Date.now();
+    api('GET', '/api/proc/approvals/count').then(r => { state.apprCount = r.n; const b = document.getElementById('apprBadge'); if (b) { b.hidden = !r.n; b.textContent = String(r.n || ''); } }).catch(() => {});
+  }
 }
 document.getElementById('burger').addEventListener('click', () => document.body.classList.add('side-open'));
 document.getElementById('sideClose').addEventListener('click', () => document.body.classList.remove('side-open'));
@@ -154,13 +170,20 @@ const MODULES = {
     text: 'Production orders, raw-material issue and return slips, consumption and BOM reconciliation.' },
   people: { label: 'People', home: 'roster', routes: ['roster'], can: () => canRoute('roster'),
     text: 'Shift roster: who works which shift and line each day.' },
-  inv: { label: 'Purchase & Inventory', home: 'stock', routes: ['ind', 'ind-new', 'ind-view', 'po', 'po-new', 'po-view', 'grn', 'grn-new', 'grn-view', 'qc', 'stock', 'item', 'preg', 'smove', 'smove-new', 'smove-view', 'inv-masters'],
+  inv: { label: 'Purchase & Inventory', home: 'stock', routes: ['ind', 'ind-new', 'ind-view', 'po', 'po-new', 'po-view', 'grn', 'grn-new', 'grn-view', 'qc', 'stock', 'item', 'preg', 'smove', 'smove-new', 'smove-view', 'inv-masters', 'sreg', 'sissue', 'simport',
+    'gate', 'bills', 'bill-new', 'bill-view', 'qcr', 'ind-plan'],
     can: () => MODULES.inv.routes.some(canRoute), text: 'Indent → PO → supplier PI → GRN → QC → roll-wise RM stock, purchase register, transfers.' },
-  prod: { label: 'Production', home: 'prd', routes: ['prd-new', 'prd', 'prd-view', 'prd-report'], can: () => MODULES.prod.routes.some(canRoute),
-    text: 'Line and shift output: A grade, B grade, bulk, C grade and scrap; sorting & packing of bulk.' },
+  plan: { label: 'Planning', home: 'plans', routes: ['plans', 'plan-new', 'plan-view'], can: () => MODULES.plan.routes.some(canRoute),
+    text: 'Monthly tentative plan, confirmed plans, GM Operations approval and shift allotment.' },
+  prod: { label: 'Production', home: 'prr', routes: ['prr', 'prr-new', 'floor', 'cons', 'pmrec', 'prd-new', 'prd', 'prd-view', 'prd-report'], can: () => MODULES.prod.routes.some(canRoute),
+    text: 'Shift production report: TPC, GPC, B, C, start-up waste, downtime and RM consumed against BOM × TPC.' },
+  pack: { label: 'Packing & Yard', home: 'pkr', routes: ['pkr', 'pkr-new', 'mpack-new', 'sort-new', 'ccheck-new', 'scrap-new', 'bales', 'bale-new', 'stockall'], can: () => MODULES.pack.routes.some(canRoute),
+    text: 'Packing report, packing hold, manual packing, sorting, C grade check, scrap and bales.' },
+  sales: { label: 'Sales', home: 'so', routes: ['so', 'so-new', 'so-view'], can: () => MODULES.sales.routes.some(canRoute),
+    text: 'Order, PI, loading, invoice and e-way bill, payment, DO and dispatch.' },
   fg: { label: 'Finished Goods', home: 'fg', routes: ['fg', 'fg-led', 'fgdocs', 'fgdoc-new', 'fgdoc', 'fg-pack'], can: () => MODULES.fg.routes.some(canRoute),
     text: 'FG stock by godown in cartons, packets and pieces; dispatch, transfer and opening stock.' },
-  masters: { label: 'Masters & admin', home: 'masters', routes: ['masters', 'bom', 'materials', 'users', 'activity', 'settings', 'password'], can: () => ['masters', 'bom', 'materials', 'users', 'activity', 'settings'].some(canRoute),
+  masters: { label: 'Masters & admin', home: 'masters', routes: ['masters', 'bom', 'materials', 'proc-setup', 'users', 'activity', 'settings', 'password'], can: () => ['masters', 'bom', 'materials', 'proc-setup', 'users', 'activity', 'settings'].some(canRoute),
     text: 'Shared lists used by every module: lines, shifts, employees, faults, materials, BOM. Users and settings.' },
 };
 const myModules = () => Object.keys(MODULES).filter(k => MODULES[k].can());
@@ -178,13 +201,18 @@ const MOD_ICON = {
 MOD_ICON.people = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.6c2.3.2 4 1.8 4.5 4.4"/></svg>';
 MOD_ICON.home = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>';
 const MOD_COLOR = { downtime: ['#C62828', '#FDECEC'], rm: ['#0E5A61', '#E7F1F1'], people: ['#B26A00', '#FFF3DC'], masters: ['#8A2BB5', '#F5ECFA'],
-  inv: ['#1D4F91', '#E3EEFB'], prod: ['#2E7D32', '#E6F4EC'], fg: ['#AD1457', '#FCE4EF'] };
+  inv: ['#1D4F91', '#E3EEFB'], prod: ['#2E7D32', '#E6F4EC'], fg: ['#AD1457', '#FCE4EF'], plan: ['#5E35B1', '#EEE8FA'], pack: ['#00796B', '#E0F2F1'], sales: ['#E65100', '#FFF0E0'] };
+MOD_ICON.plan = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M7 13h4M7 17h7"/></svg>';
+MOD_ICON.pack = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M7.5 5.5l9 5"/></svg>';
+MOD_ICON.sales = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 3h4l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/><circle cx="10" cy="21" r="1"/><circle cx="18" cy="21" r="1"/></svg>';
+MOD_ICON.approvals = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>';
 MOD_ICON.inv = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-7h10v7M7 17h10"/></svg>';
 MOD_ICON.prod = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20M4 20V10l5 3V10l5 3V6h6v14"/></svg>';
 MOD_ICON.fg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="1.5"/><path d="M3 11h18M9 7V4h6v3"/></svg>';
 // Pages that open from a menu link (keeps that link highlighted). Modules add to this.
 const NAV_PARENT = { 'ind-new': 'ind', 'ind-view': 'ind', 'po-new': 'po', 'po-view': 'po', 'grn-new': 'grn', 'grn-view': 'grn', item: 'stock',
-  'smove-new': 'smove', 'smove-view': 'smove', 'prd-view': 'prd', 'fg-led': 'fg', 'fgdoc-new': 'fgdocs', fgdoc: 'fgdocs' };
+  'smove-new': 'smove', 'smove-view': 'smove', 'prd-view': 'prd', 'fg-led': 'fg', 'fgdoc-new': 'fgdocs', fgdoc: 'fgdocs',
+  'bill-new': 'bills', 'bill-view': 'bills', qcr: 'qc', 'ind-plan': 'ind', 'plan-new': 'plans', 'plan-view': 'plans', floor: 'prr', 'mpack-new': 'pkr', 'sort-new': 'pkr', 'bale-new': 'bales', 'so-view': 'so' };
 async function viewHome() {
   const m = myModules();
   const hr = new Date().getHours();
@@ -202,6 +230,7 @@ async function viewHome() {
   });
   const reqNote = h('div', {});
   if (typeof invNotices === 'function') invNotices(reqNote);
+  api('GET', '/api/proc/approvals/count').then(r => { if (r.n) reqNote.prepend(h('a', { class: 'notice', href: '#/approvals' }, h('b', {}, `${r.n} approval${r.n > 1 ? 's' : ''} waiting for you`), h('span', {}, 'Open →'))); }).catch(() => {});
   if (canDo('fault_approve')) dtPendingFaults().then(n => { if (n) reqNote.replaceChildren(h('a', { class: 'notice', href: '#/dt-faults' },
     h('b', {}, `${n} fault request${n > 1 ? 's' : ''} waiting for your approval`), h('span', {}, 'Review →'))); });
   render(h('div', { class: 'hero' }, h('div', {}, h('p', { class: 'hello' }, hello), h('p', { class: 'sub', style: 'margin:0' }, 'Here is how the plant is doing.')),

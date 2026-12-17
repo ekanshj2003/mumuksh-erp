@@ -5,7 +5,7 @@
 
 const PR = { meta: null };
 async function prMeta(force) { if (!PR.meta || force) PR.meta = await api('GET', '/api/prod/meta'); return PR.meta; }
-const PR_GRADE = { A: 'A grade', B: 'B grade', BULK: 'Bulk', C: 'C grade', SCRAP: 'Scrap', BULK_IN: 'Bulk taken' };
+const PR_GRADE = { A: 'A grade', B: 'B grade', BULK: 'Bulk', SORT: 'Sorting stock', BLOOSE: 'B unpacked', C: 'C grade', SCRAP: 'Scrap', BULK_IN: 'Bulk taken' };
 const prSku = (id) => PR.meta.skus.find(k => k.id === id) || {};
 const prProd = (id) => PR.meta.products.find(p => p.id === id) || {};
 const prProdName = (p) => p && p.name ? `${p.name}${p.size ? ' · ' + p.size : ''}` : '';
@@ -218,7 +218,7 @@ async function viewFg(arg) {
   const M = await prMeta(); const IVM = await ivMeta();
   const fgLocs = IVM.locations.filter(l => l.kind !== 'rm');
   const loc = ivSelect(fgLocs.map(l => [l.id, l.name]), PR.fgLoc || '', 'All godowns', () => { PR.fgLoc = loc.value; load(); });
-  const grade = ['A', 'B', 'BULK', 'C', 'SCRAP'].includes(arg) ? arg : 'A';
+  const grade = ['A', 'B', 'BULK', 'SORT', 'BLOOSE', 'C', 'SCRAP'].includes(arg) ? arg : 'A';
   const q = h('input', { type: 'search', placeholder: 'Search product, brand, SKU', oninput: () => draw() });
   const split = h('input', { type: 'checkbox', checked: !!PR.fgSplit, onchange: () => { PR.fgSplit = split.checked; load(); } });
   const box = h('div', {}); let rows = [];
@@ -251,14 +251,14 @@ async function viewFg(arg) {
   const xls = h('button', { class: 'btn ghost' }, '⬇ Excel');
   xls.onclick = () => ivDo(xls, ivErr(), async () => {
     const all = await api('GET', `/api/fg/stock?by=location${loc.value ? '&location_id=' + loc.value : ''}`);
-    const sheets = ['A', 'B', 'BULK', 'C', 'SCRAP'].map(g => [PR_GRADE[g], g === 'A' || g === 'B'
+    const sheets = ['A', 'B', 'BULK', 'SORT', 'BLOOSE', 'C', 'SCRAP'].map(g => [PR_GRADE[g], g === 'A' || g === 'B'
       ? [['Category', 'Product', 'Brand', 'SKU', 'Colour / Variant', 'Pcs per Pkt', 'Pkt per Ctn', 'Size', 'Godown', 'Cartons', 'Loose pkt', 'Loose pcs', 'Total pcs'], ...all.filter(r => r.grade === g).map(r => [r.category, r.product_name, r.brand, r.sku_code, r.colour, r.pcs_per_pkt, r.pkt_per_ctn, r.size, r.location_name, r.ctn, r.pkt, r.pcs, r.qty])]
-      : [['Category', 'Product', 'Size', 'Godown', g === 'BULK' ? 'Pcs' : 'Kg'], ...all.filter(r => r.grade === g).map(r => [r.category, r.product_name, r.size, r.location_name, r.qty])]]);
+      : [['Category', 'Product', 'Size', 'Godown', ['BULK', 'SORT', 'BLOOSE'].includes(g) ? 'Pcs' : 'Kg'], ...all.filter(r => r.grade === g).map(r => [r.category, r.product_name, r.size, r.location_name, r.qty])]]);
     await ivExcel(`FG stock ${dmy(today())}${loc.value ? ' ' + ivLocName(Number(loc.value)) : ''}.xlsx`, sheets);
   });
   render(ivHead('Finished goods stock', 'A and B grade in cartons, loose packets and pieces; bulk in pieces; C grade and scrap in kg.',
       canDo('fg_move') ? h('a', { class: 'btn', href: '#/fgdoc-new/dispatch' }, '+ Dispatch') : null, xls, h('button', { class: 'btn ghost', onclick: () => window.print() }, 'Print')),
-    ivTabs(['A', 'B', 'BULK', 'C', 'SCRAP'].map(g => [g, PR_GRADE[g], '#/fg/' + g]), grade),
+    ivTabs(['A', 'B', 'BULK', 'SORT', 'BLOOSE', 'C', 'SCRAP'].map(g => [g, PR_GRADE[g], '#/fg/' + g]), grade),
     h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('div', { style: 'width:220px' }, loc), h('div', { style: 'width:240px' }, q), h('label', { class: 'ivinc' }, split, ' Show each godown separately')), box));
   await load();
 }
@@ -270,7 +270,7 @@ async function viewFgLed(arg) {
   let run = 0;
   render(ivBack('#/fg/' + g, 'FG stock'), ivHead(`${PR_GRADE[g]} · ${k && k.code ? k.code : prProdName(p) || 'Scrap'}`, `${Number(loc) ? ivLocName(Number(loc)) : 'All godowns'}${k && k.pcs_per_pkt ? ' · ' + prPack(k) : ''}`),
     h('div', { class: 'card' }, ivTable(['Date', 'What', 'Document', Number(loc) ? null : 'Godown', 'In / out', 'Balance'].filter(Boolean), rows.map(r => { run += r.qty; return h('tr', {},
-      h('td', {}, dmy(r.doc_date)), h('td', {}, r.what), h('td', {}, h('a', { href: r.ref_type === 'prod' ? '#/prd-view/' + r.ref_id : '#/fgdoc/' + r.ref_id }, r.ref_no)), Number(loc) ? null : h('td', {}, r.location_name),
+      h('td', {}, dmy(r.doc_date)), h('td', {}, r.what), h('td', {}, h('a', { href: '#/' + (r.link || (r.ref_type === 'prod' ? 'prd-view/' + r.ref_id : 'fgdoc/' + r.ref_id)) }, r.ref_no)), Number(loc) ? null : h('td', {}, r.location_name),
       h('td', { class: 'num', style: r.qty < 0 ? 'color:var(--danger)' : 'color:var(--ok)' }, k ? prCtnText(r.qty, k) : (r.qty > 0 ? '+' : '') + ivNum(r.qty)), h('td', { class: 'num' }, k ? prCtnText(run, k) : ivNum(run))); }))));
 }
 

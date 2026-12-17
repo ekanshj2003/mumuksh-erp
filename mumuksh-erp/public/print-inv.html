@@ -99,7 +99,7 @@ function code128(text) {
         const pk = l.fields.filter(f => f.per === 'pkg');
         out.push(h('div', { class: 'sec' }, `${l.material_name} — lot ${l.lot_no || '—'}${l.mfg_date ? ' · mfg ' + dmy(l.mfg_date) : ''}${l.exp_date ? ' · exp ' + dmy(l.exp_date) : ''}`),
           h('div', { style: 'font-size:9.5px;margin:1mm 0' }, attrsText(l.fields, l.attrs, 'lot'), l.coa_ok ? ' · COA checked' : ''),
-          table(['Sr', 'Code', (l.pkg_name || 'Item') + ' no.', 'Count', 'Qty', ...pk.map(f => f.label), 'QC'], l.items.map((it, k) => h('tr', {}, td(k + 1, 'sr'), td(it.code), td(it.pkg_no), td(Number(it.pkg_count) !== 1 ? num(it.pkg_count) : '', 'n'),
+          table(['Sr', 'Code', (l.pkg_name || 'Item') + ' no.', 'Count', 'Qty', ...pk.map(f => f.label), 'QC'], l.items.map((it, k) => h('tr', {}, td(k + 1, 'sr'), td(it.code), td(it.pkg_no), td(Number(it.pkg_count) > 1 ? num(it.pkg_count) : '', 'n'),
             td(num(it.qty_in, 3) + ' ' + l.unit, 'n'), ...pk.map(f => td(fieldText(f, it.attrs[f.key]))), td(it.qc_status, 'c'))),
             h('tr', {}, h('td', { colspan: 3 }, 'Total'), td(num(l.pkgs), 'n'), td(num(l.total, 3) + ' ' + l.unit, 'n'), h('td', { colspan: pk.length + 1 }))));
       }
@@ -117,7 +117,7 @@ function code128(text) {
           h('div', { class: 'code' }, i.code), h('div', { class: 'mat' }, i.material_name),
           h('div', { class: 'spec' }, [i.supplier_name, i.lot_no ? 'Lot ' + i.lot_no : '', i.pkg_no ? 'No. ' + i.pkg_no : '', i.mfg_date ? 'Mfg ' + dmy(i.mfg_date) : '', i.exp_date ? 'Exp ' + dmy(i.exp_date) : ''].filter(Boolean).join(' · '),
             h('br'), attrsText((i.fields || []).filter(f => !['uses', 'supplier_product'].includes(f.key)), { ...(i.lot_attrs || {}), ...(i.attrs || {}) })),
-          h('div', { class: 'qty' }, `${num(i.qty_in, 3)} ${i.unit}${Number(i.pkg_count) !== 1 ? ` · ${num(i.pkg_count)} pcs` : ''}`));
+          h('div', { class: 'qty' }, `${num(i.qty_in, 3)} ${i.unit}${Number(i.pkg_count) > 1 ? ` · ${num(i.pkg_count)} pcs` : ''}`));
         const bc = h('div', {}); bc.innerHTML = code128(i.code); lab.append(bc);
         return lab;
       }))];
@@ -143,6 +143,49 @@ function code128(text) {
         h('div', { class: 'sec' }, 'Output'), table(['Grade', 'Brand / SKU', 'Cartons', 'Packets', 'Loose pcs', 'Total'], e.lines.map(l => h('tr', {}, td(G[l.grade]), td(l.sku_code || ''), td(l.ctn ? num(l.ctn) : '', 'n'), td(l.pkt ? num(l.pkt) : '', 'n'),
           td(['A', 'B'].includes(l.grade) && l.pcs ? num(l.pcs) : '', 'n'), td(`${num(l.qty)} ${['C', 'SCRAP'].includes(l.grade) ? 'kg' : 'pcs'}`, 'net')))),
         e.remarks ? h('div', { class: 'terms' }, e.remarks) : null, signs(['Operator', 'Supervisor', 'FG store'])];
+    } else if (type === 'qcr') {
+      // QC report of a GRN (the latest submitted, or ?report=QCR id)
+      const d = await get('/api/proc/qc/' + id), g = await get('/api/inv/grns/' + id);
+      const r = d.reports.find(x => String(x.id) === qs.get('report')) || d.reports[0];
+      if (!r) throw new Error('No QC report submitted for this GRN yet');
+      document.title = r.doc_no;
+      out = [...header(st, 'QC REPORT', r.verdict === 'pass' ? '' : r.verdict.toUpperCase()),
+        details([['QC report', r.doc_no, 'Date', dmy(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(String(r.created_at).replace(' ', 'T') + 'Z')))], ['GRN', g.doc_no, 'GRN date', dmy(g.doc_date)], ['Supplier', g.supplier_name, 'Invoice', g.invoice_no], ['Verdict', r.verdict.toUpperCase(), 'Checked by', r.by_name]]),
+        h('div', { class: 'sec' }, 'Checklist'),
+        table(['Sr', 'Material', 'Parameter', 'Limits', 'Result', 'OK', 'Sample'], r.results.map((x, k) => h('tr', {}, td(k + 1, 'sr'), td(x.material), td(x.name), td(x.min !== null || x.max !== null ? `${x.min ?? '—'} – ${x.max ?? '—'} ${x.unit || ''}` : ''),
+          td(`${x.value}${x.unit ? ' ' + x.unit : ''}`), td(x.ok ? 'Yes' : 'NO', 'c'), td(x.sample)))),
+        r.remarks ? h('div', { class: 'terms' }, h('b', {}, 'Remarks: '), r.remarks) : null, signs(['QC inspector', 'QC head', 'Store'])];
+    } else if (type === 'bales') {
+      // Bale labels with the bale number as a barcode: ?ids=1,2,3 or the bales of one document (id = floor doc)
+      const all = await get('/api/floor/bales?status=all');
+      const ids = (qs.get('ids') || '').split(',').map(Number).filter(Boolean);
+      const list = all.filter(b => ids.length ? ids.includes(b.id) : String(b.doc_id) === String(id));
+      document.title = 'Bale labels';
+      out = [h('div', { class: 'labels' }, list.map(b => {
+        const lab = h('div', { class: 'lab' }, h('div', { class: 'top' }, h('img', { src: '/logo.png', alt: '' }), h('span', {}, `Made ${dmy(b.made_on)} · ${b.made_doc || ''}`)),
+          h('div', { class: 'code' }, 'BALE ' + b.bale_no), h('div', { class: 'mat' }, b.what || ''), h('div', { class: 'qty' }, `${num(b.kg, 2)} kg`));
+        const bc = h('div', {}); bc.innerHTML = code128('BALE-' + b.bale_no); lab.append(bc);
+        return lab;
+      }))];
+    } else if (type === 'prr') {
+      const d = await get('/api/floor/docs/' + id);
+      document.title = d.doc_no;
+      const D = d.data || {}, outs = d.lines.filter(l => l.role === 'out'), rm = d.lines.filter(l => l.role === 'rm');
+      out = [...header(st, 'SHIFT PRODUCTION REPORT', d.cancelled_at ? 'CANCELLED' : ''), details([['No.', d.doc_no, 'Date', dmy(d.doc_date)], ['Line', d.machine, 'Shift', d.shift],
+        ['Operator(s)', (D.details || {}).operator, 'Average speed', (D.details || {}).avg_speed_ppm ? (D.details || {}).avg_speed_ppm + ' pcs/min' : ''], ['Running hours', (D.details || {}).run_hours, 'Downtime', (D.downtime_min || 0) + ' min']]),
+        h('div', { class: 'sec' }, 'Output (TPC = GPC + B + C)'), table(['SKU', 'TPC', 'GPC', 'B', 'C pcs', 'C kg', 'Start-up waste'], outs.map(l => h('tr', {}, td(l.sku_code), td(num(l.data.tpc), 'n'), td(num(l.data.gpc), 'n'), td(num(l.data.b), 'n'), td(num(l.data.c_pcs), 'n'), td(num(l.data.c_kg, 2), 'n'), td(`${num(l.data.startup_pcs)} pcs / ${num(l.data.startup_kg, 2)} kg`, 'n')))),
+        h('div', { class: 'sec' }, 'Downtime'), table(['Fault', 'From', 'To', 'Min', 'Remarks'], d.stops.map(x => h('tr', {}, td(`${x.fault_no} · ${x.fault_name || ''}`), td(x.start_time), td(x.end_time), td(x.minutes, 'n'), td(x.remarks)))),
+        h('div', { class: 'sec' }, 'RM consumed vs BOM × TPC'), table(['Material', 'Opening', 'Issued', 'Returned', 'Left', 'Net', 'BOM × TPC', 'Diff'], rm.map(l => h('tr', {}, td(l.material_name), ...['opening', 'issue', 'return', 'closing', 'net', 'bom', 'diff'].map(k => td(num(l.data[k], 3), 'n'))))),
+        signs(['Operator', 'Shift in-charge', 'GM Operations'])];
+    } else if (type === 'so') {
+      const o = await get('/api/sales/orders/' + id);
+      document.title = o.do_no || o.doc_no;
+      out = [...header(st, o.do_no ? 'DELIVERY ORDER' : 'SALES ORDER', o.status === 'cancelled' ? 'CANCELLED' : ''), details([['Order', o.doc_no, 'Date', dmy(o.doc_date)], ['Party', o.party, 'GSTIN', o.party_gstin], ['PI', o.pi_no, 'Invoice', o.invoice_no],
+        ['E-way bill', o.ewb_no, 'DO', o.do_no], ['Vehicle', o.vehicle_no, 'Transporter', o.transporter], ['From', o.from_name, 'Payment', o.payment_mode === 'credit' ? 'Credit approved' : o.payment_mode ? 'Received' : '']]),
+        h('div', { class: 'sec' }, 'Goods'), table(['Sr', 'Kind', 'What', 'Cartons / kg', 'Loaded'], o.lines.map((l, k) => h('tr', {}, td(k + 1, 'sr'), td(l.kind === 'goods' ? `${l.grade} grade` : l.kind === 'bale' ? 'Bale' : 'Scrap'),
+          td(l.kind === 'goods' ? `${l.sku_code} · ${l.product_name || ''} ${l.size || ''}` : l.kind === 'bale' ? `Bale ${l.bale_no}` : l.scrap_type), td(l.kind === 'goods' ? `${num(l.ctn)} ctn${l.pkt ? ' ' + l.pkt + ' pkt' : ''}` : num(l.kg, 2) + ' kg', 'n'),
+          td(l.loaded_qty != null ? (l.kind === 'goods' ? `${num(l.loaded_ctn)} ctn` : num(l.loaded_kg, 2) + ' kg') : '', 'n')))),
+        signs(['Prepared by', 'Released by', 'Received by (driver)'])];
     } else throw new Error('Unknown print');
     page.replaceChildren(...out.filter(Boolean));
     if (qs.get('auto') === '1') { const img = page.querySelector('img'); const go = () => setTimeout(() => window.print(), 200); if (!img || img.complete) go(); else img.addEventListener('load', go, { once: true }); }

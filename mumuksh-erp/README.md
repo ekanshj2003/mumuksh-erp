@@ -140,6 +140,24 @@ Setup → Materials → **Counted in** changes it per material (Roll, Bag, Box, 
 The admin can rename fields, change choices, add or remove fields and categories at any time. Old receipts keep what was written.
 Existing materials were put into a category from their name; check them under Setup → Materials (also the minimum stock per material).
 
+### Issue to machine, stock register, stock sheet import
+
+- **Issue to machine** (ISU-) and **Return from machine** (RTN-) — the store's daily slips by date and line, without a production order
+  (production-order issue / return slips stay under RM Issue). Choose a material, write the quantity against each roll, repeat, save once.
+  Entries older than 7 days need "approve adjustments" access. A slip can be cancelled with a reason (same day, or later by an approver).
+- **Stock register (date-wise)** — the stock sheet in the ERP: for a category and dates, one line per material + supplier + specification
+  (GSM, width, SSS / SSMMS, HO / HI, sizes …), grouped by section and material, with **opening**, **inward per date**, inward total, **issue per date**,
+  issue total, returned, other (QC rejections, adjustments), **closing**, and today's stock per location. **Stock as on** a date shows the closing of that day.
+  Excel and Print / PDF.
+- **Import stock sheet** (needs "approve adjustments") — reads a month's stock sheet in the store's Excel layout:
+  Product Name (where used, written once per group; a row with only a name is a section such as "Baby Pullup") · supplier · Size / Specification
+  (e.g. `13 GSM X 158 MM ( SSS/HI )`) · sizes · KGS opening · near machine · inward by day (1–31) · KGS · issue by day · KGS · returns · KGS closing.
+  Supplier notes in brackets are dropped ("Vision(BUBBLE)" → Vision, with Plain / Design / Bubble = Bubble); spellings of one supplier are joined
+  (Eximus / Eximius / EXIMUS). Each "Product Name" is matched to a material (changeable in the preview). The preview checks every line's closing against
+  the sheet's own closing column and lists lines below zero. Importing makes the opening entry on the 1st (OPN-), one GRN per inward date and supplier
+  (QC accepted), and issue / return slips on their dates (first in, first out). Lines from a sheet have no roll count; they show as lots.
+  One import per category and month; **Undo** (Earlier imports) removes all of it while nothing else has used that stock.
+
 ## Module 4: Production
 
 - **Production entry** (PRD-0001) — one line and shift: optionally the production order (fills product, line, shift; shows planned vs made so far),
@@ -159,7 +177,48 @@ Existing materials were put into a category from their name; check them under Se
   Stock can never go below zero.
 - Locations / godowns are kept in Purchase & Inventory → Suppliers & setup → Locations (raw material, finished goods or both). Starting list: RM Store, Production floor, FG Store, Godown No. 14.
 
+## Process modules (17-12-2026)
+
+Built from the Claude Doc **"Mumuksh ERP – end-to-end process flow"** (https://claude.ai/artifact/T3wscer7bSACZNXN32jZUY). All inside this one app, same database and login.
+
+| Step | Where | What it does |
+| --- | --- | --- |
+| Approvals | Sidebar → **Approvals** | One list of everything waiting for an authoriser. The admin sets who approves each kind under Masters → **Process setup → Who approves**. Super Admins can always approve. |
+| Vendor code | Suppliers | V0001, V0002 … given automatically; shown on lists and forms. |
+| GRN fields | RM categories | As in "Raw Material Fields.xlsx". Producer and "Our product name" are dropdowns (producer master, materials of the category). Old GRNs were changed once to the new choices (HO (hydrophobic) → HO, Breathable → Yes, 1 colour → 1, Wetness indicator → Wetness, SAT / ADL → ADL); a used old choice with no new match stays in the list, and a filled old field not in the new list is kept, marked (old). |
+| Gate entry (GTE-) | Purchase & Inventory → Gate entry | Vehicle checked against an open PO before unloading; without a PO it waits for approval. **Make GRN** opens the GRN filled from it. |
+| GRN | Inward (GRN) | New: gate entry, roll-to-roll file (PDF / Excel), combined quantity, **pcs in 1 kg** for packing material (pouch, inner pouch, outer bag), required. |
+| QC report (QCR-) | GRN → **QC checklist & report** | Checklist per RM category (or per material) under Process setup → QC checklists. A value outside min / max needs a remark to pass. **Submit and approve the whole GRN** accepts every roll still pending. Prints. |
+| Emergency issue before QC | Issue to machine | Tick "Show rolls still on QC hold"; write the reason. The slip waits for approval (no stock moves) unless the person issuing is an authoriser. Rolls later rejected by QC are listed by `/api/proc/qc-flags`. |
+| Bill match (BIL-) | Bill match | Bill rate vs PO rate, bill qty vs GRN accepted qty. A difference waits for approval (rate / qty). |
+| Planning (PLN-, CPL-) | **Planning** | Super Admins make the monthly tentative plan (cartons or pcs, SKU-wise) and confirm parts of it (period, SKU and qty editable). The GM Operations approves and allots date + shift + line (never more than confirmed). **Indent from this plan** suggests need − stock − QC − near machine − on order. |
+| Issue against allotment | Issue to machine | Choose the shift allotment: shows the BOM need, issued so far, extra limit. Issue above need + the material's **extra limit** (Suppliers & setup → Materials) needs approval. Setting "Issue to machine only against a shift allotment" makes it compulsory. Issue slips now have a shift. |
+| Production report (PRR-) | Production → + Production report | One per date + shift + line: shift details (standard fields until the format comes), SKU-wise TPC = GPC + B + C (checked), C kg → pcs with the SKU weight, start-up waste, downtime (goes into the downtime log, marked from the report), RM consumed = opening at machine + issued − returned − left, against BOM × TPC. Correct with a reason. |
+| Packing report (PKR-) | **Packing & Yard** | From a production report: packed cartons (to the packing hold), bulk kg and sorting kg (→ pcs with the SKU weight), B and C checked against the report. |
+| Packing hold → FG | Finished Goods → Dispatch & movements → Transfer | Cartons move from the packing hold to the FG godown. |
+| Manual packing (MPK-) | Packing & Yard | Bulk → A cartons; B unpacked → B cartons, into FG. |
+| Sorting (SOR-) | Packing & Yard | Sorting stock → A (back to bulk, to be packed), B unpacked, C kg, until sorting stock is 0. |
+| C grade check (CCK-) | Packing & Yard → C grade check | Weighed by someone other than who wrote the report; loose C grade stock becomes the weighed kg. |
+| Scrap (SCR-) | Packing & Yard → + Scrap entry | By scrap type (Process setup → Scrap types), kg, loose / tied. |
+| Bales (BLM-, BLT-) | Packing & Yard → Bales | One running bale number for every product; weight required; labels with barcode; move between godowns. |
+| Sales (SO-, DO-) | **Sales** | Order → PI → loading (vehicle, loaded qty) → invoice + e-way bill → payment received / credit approved → DO → dispatch. No skipping. Dispatch takes stock out of FG (A / B cartons), the bale's godown, or the scrap yard. Cancelling a dispatched order brings the stock back. Prints the DO. |
+| Stock as on date | Packing & Yard / Finished Goods → Stock as on date | Every stage up to the end of a date: RM free / QC hold, packing material in pcs, near machines, packing hold, FG A / B, bulk, sorting, B unpacked, loose C, scrap, bales. Excel. |
+| Reports | Production → RM consumption, Packing material check | Consumption vs BOM × TPC; pouches / outer bags used (pcs, each lot at its own pcs per kg) vs packets / cartons packed. |
+
+New godown kinds: packing hold, bale area, selling area, scrap yard (one of each is added if none exists). New FG grades: **SORT** (sorting stock) and **BLOOSE** (B grade unpacked), in pcs.
+
+### Before going live (process modules)
+1. Masters → Process setup → **Who approves**: tick the people for each kind of approval.
+2. Process setup → **Producers** and **Scrap types**; **QC checklists** per RM category.
+3. Suppliers & setup → Materials: **Extra limit** per material, and mark pouches / inner pouches / outer bags as **Packing material**.
+4. BOM master: the **standard weight (g per pc)** of each product (needed to turn kg into pcs).
+5. Users & access: give the new templates — GM Operations, Accounts, Packing, C grade / scrap handler, Sales.
+6. When planning is in use: Suppliers & setup → Settings → "Issue to machine only against a shift allotment".
+
 ## Access for the new modules
+
+**17-12-2026:** new rows Gate entry, Bill match, QC checklists, Planning, Shift production report, RM consumption, Packing & Yard, Sales, Process setup. New templates: **GM Operations**, **Accounts**,
+**Packing**, **C grade / scrap handler**, **Sales**. Existing templates got the matching views (Plant Manager, Store Manager — gate entry, Purchase Manager, FG Store, Supervisor — production report, Viewer).
 
 New rows in **Users & access**: Purchase & Inventory, Production, Finished Goods. New templates: **Purchase Manager**, **QC Inspector**, **FG Store**.
 Existing templates got: Plant Manager — indents, view POs / GRN / stock, production entries and report, FG view; Store Manager — indents, GRN, stock, opening stock
@@ -352,7 +411,11 @@ Admin → **Settings** → **Download backup** saves the whole database (BOMs, s
 | `public/print-move.html` | Printable issue slip / return slip |
 | `inventory.js`, `public/inventory.js` | Purchase & Inventory (server, screens) |
 | `production.js`, `public/production.js` | Production and Finished Goods (server, screens) |
-| `public/print-inv.html` | Printable PO, indent, GRN, roll labels, delivery challan, production report |
+| `public/print-inv.html` | Printable PO, indent, GRN, roll labels, delivery challan, production report, QC report, bale labels, shift report, DO |
+| `process.js` | Approvals, process setup, gate entry, bill match, QC report, planning and shift allotment (server) |
+| `floor.js` | Production report window, packing report, manual packing, sorting, C grade check, scrap, bales, consumption, stock as on date (server) |
+| `sales.js` | Sales order → PI → loading → invoice → payment → DO → dispatch (server) |
+| `public/process.js` | The screens of all of these |
 | `public/logo.png` | Company logo printed on the slip |
 | `public/manifest.webmanifest`, `public/sw.js`, `public/icons/` | What makes it installable as an app |
 | `data/app.db` | Local database file when running without `DATABASE_URL` (not in Git) |

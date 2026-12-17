@@ -317,6 +317,7 @@ function register(app, deps) {
     const s = supBody(req.body);
     if (await db.get('SELECT 1 AS x FROM suppliers WHERE lower(name) = lower(?)', [s.name])) throw bad('That supplier already exists');
     const r = await db.run(`INSERT INTO suppliers (${SUP_COLS.join(', ')}, created_at) VALUES (${SUP_COLS.map(() => '?').join(',')},?) RETURNING id`, [...SUP_COLS.map(k => s[k]), now()]);
+    if (deps.vendorCodes) await deps.vendorCodes(db);
     await log(db, req.user, 'supplier_added', s.name);
     res.json({ id: r.id });
   }));

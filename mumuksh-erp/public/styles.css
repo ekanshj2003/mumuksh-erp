@@ -752,3 +752,5 @@ table.dtt td.c-ac:not(:empty) { color: #1E6B3A; }
 .prsum b { font: 800 24px "Red Hat Display", sans-serif; font-variant-numeric: tabular-nums; } .prsum .bad b, .prsum .bad span { color: var(--danger); }
 @media (max-width: 760px) { .ivcats { grid-template-columns: 1fr; } .ivqcbar { position: static; } }
 @media print { .noprint, .ivback, .tabs, button.btn, a.btn { display: none !important; } .card { box-shadow: none; border: 0; padding: 0; } }
+.t.ivreg td.ivclose { font-weight: 800; background: #F3F7FB; }
+.t.ivreg td.ivneg { color: var(--danger); }
