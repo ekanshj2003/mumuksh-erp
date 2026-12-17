@@ -27,7 +27,7 @@ function register(app, deps) {
         const ctn = qty(l.ctn, `${label}: cartons`, 1e6, true) || 0, pkt = qty(l.pkt, `${label}: packets`, 1e7, true) || 0, pcs = qty(l.pcs, `${label}: pcs`, 1e8, true) || 0;
         if (!ctn && !pkt && !pcs) continue;
         const k = await t.get('SELECT * FROM skus WHERE id = ?', [id(l.sku_id)]); if (!k) throw bad(`${label}: choose the Brand / SKU`);
-        if ((ctn && !(k.pcs_per_pkt && k.pkt_per_ctn)) || (pkt && !k.pcs_per_pkt)) throw bad(`${k.code}: set its pack size (Finished Goods → Pack sizes)`);
+        if ((ctn && !(k.pcs_per_pkt && k.pkt_per_ctn)) || (pkt && !k.pcs_per_pkt)) throw bad(`${k.code}: set its pack size (BOM master → Brand / SKU: pcs in 1 packet, packets in 1 carton)`);
         const grade = l.grade === 'B' ? 'B' : 'A';
         out.push({ kind, grade, sku_id: k.id, product_id: k.product_id, ctn, pkt, pcs, kg: 0, qty: ctn * k.pkt_per_ctn * k.pcs_per_pkt + pkt * (k.pcs_per_pkt || 0) + pcs, rate, remarks: str(l.remarks, 120), k });
       } else if (kind === 'bale') {

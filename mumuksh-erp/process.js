@@ -336,7 +336,7 @@ function register(app, deps) {
       const ctn = qty(l.ctn, `Line ${n + 1}: cartons`, 1e7) || 0, pcsIn = qty(l.pcs, `Line ${n + 1}: pcs`, 1e9, true) || 0;
       if (!ctn && !pcsIn) continue;
       if (!k) throw bad(`Line ${n + 1}: choose the Brand / SKU`);
-      if (ctn && !(k.pcs_per_pkt && k.pkt_per_ctn)) throw bad(`${k.code}: set its pack size (Finished Goods → Pack sizes) to plan in cartons, or write pcs`);
+      if (ctn && !(k.pcs_per_pkt && k.pkt_per_ctn)) throw bad(`${k.code}: set its pack size (BOM master → Brand / SKU: pcs in 1 packet, packets in 1 carton) to plan in cartons, or write pcs`);
       const pcs = Math.round(ctn * (k.pcs_per_pkt || 0) * (k.pkt_per_ctn || 0) + pcsIn);
       out.push({ sku_id: k.id, product_id: k.product_id, ctn, pcs, parent_line_id: id(l.parent_line_id), remarks: str(l.remarks, 120) });
     }
@@ -493,13 +493,13 @@ function register(app, deps) {
   // Indent from a tentative plan: what is still to be made × BOM, less stock in hand and near the machines.
   app.get('/api/proc/plans/:id/indent-suggest', auth, needAny('indent', 'plan_view', 'plan_make'), wrap(async (req, res) => {
     const p = await planFull(db, id(req.params.id));
-    if (!p || p.kind !== 'tentative') return res.status(404).json({ error: 'Not found' });
+    if (!p) return res.status(404).json({ error: 'Not found' });
     const need = new Map();
     for (const l of p.lines) {
       const left = Number(l.pcs) || 0;
       for (const b of await db.all('SELECT b.material_id, b.qty_per_1000, b.wastage_pct, m.name, m.unit FROM bom_lines b JOIN materials m ON m.id = b.material_id WHERE b.product_id = ?', [l.product_id || 0])) {
         const q = left * (Number(b.qty_per_1000) || 0) / 1000 * (1 + (Number(b.wastage_pct) || 0) / 100);
-        const o = need.get(b.material_id) || { material_id: b.material_id, name: b.name, unit: b.unit, need: 0 }; o.need += q; need.set(b.material_id, o);
+        const o = need.get(b.material_id) || { material_id: b.material_id, name: b.name, unit: b.unit, need: 0, by_sku: [] }; o.need += q; o.by_sku.push({ sku_code: l.sku_code, pcs: left, qty: round3(q) }); need.set(b.material_id, o);
       }
     }
     const out = [];
@@ -514,7 +514,8 @@ function register(app, deps) {
       out.push({ ...o, need: round3(o.need), stock: round3(Number(st.free) || 0), in_qc: round3(Number(st.qc) || 0), near_machine: near, on_order: round3(onOrder),
         suggest: round3(Math.max(0, o.need - (Number(st.free) || 0) - (Number(st.qc) || 0) - near - onOrder)) });
     }
-    res.json({ plan: { id: p.id, doc_no: p.doc_no, month: p.month, total_pcs: p.total_pcs }, lines: out.sort((a, b) => a.name.localeCompare(b.name)) });
+    const noBom = p.lines.filter(l => !l.product_id).map(l => l.sku_code);
+    res.json({ plan: { id: p.id, doc_no: p.doc_no, kind: p.kind, month: p.month, total_pcs: p.total_pcs }, no_bom: noBom, lines: out.sort((a, b) => a.name.localeCompare(b.name)) });
   }));
   // Material near a machine on a date: issued − returned (direct slips and production-order slips) − consumed in production reports.
   async function nearMachine(q, materialId, date, machineId = null) {

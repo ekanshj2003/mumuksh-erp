@@ -504,7 +504,7 @@ async function main() {
     const products = await db.all('SELECT * FROM products ORDER BY active DESC, category, name, size');
     for (const p of products) {
       p.bom = await bomFor(db, p.id);
-      p.skus = await db.all(`SELECT k.id, k.code, k.brand, (SELECT COUNT(*) FROM slips s WHERE s.sku_id = k.id) AS used
+      p.skus = await db.all(`SELECT k.id, k.code, k.brand, k.pcs_per_pkt, k.pkt_per_ctn, (SELECT COUNT(*) FROM slips s WHERE s.sku_id = k.id) AS used
                              FROM skus k WHERE k.product_id = ? AND k.active = 1 ORDER BY k.brand, k.code`, [p.id]);
     }
     res.json(products);
@@ -529,7 +529,10 @@ async function main() {
       qty(l.width_m, 'Width', 100); qty(l.length_m, 'Length', 100);
     }
     // Brand / SKU names belong to the BOM: each code once, and not used by another product.
-    const skuIn = Array.isArray(body.skus) ? body.skus.slice(0, 200).map(k => ({ id: Number(k.id) || null, code: str(k.code, 40), brand: str(k.brand, 80) }))
+    // Pack size per SKU (pcs in one packet, packets in one carton): plans in cartons turn into pcs with it.
+    const pack = (v, label) => { if (v === '' || v === null || v === undefined) return null; const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 100000) throw bad(`${label}: write a whole number`); return n; };
+    const skuIn = Array.isArray(body.skus) ? body.skus.slice(0, 200).map(k => ({ id: Number(k.id) || null, code: str(k.code, 40), brand: str(k.brand, 80),
+      pcs_per_pkt: pack(k.pcs_per_pkt, `${str(k.code, 40) || 'SKU'}: pcs in one packet`), pkt_per_ctn: pack(k.pkt_per_ctn, `${str(k.code, 40) || 'SKU'}: packets in one carton`), packSent: 'pcs_per_pkt' in k || 'pkt_per_ctn' in k }))
       .filter(k => k.code || k.brand) : null;
     if (skuIn) {
       const codes = new Set();
@@ -583,6 +586,7 @@ async function main() {
           let rid = row && row.id;
           if (rid) await t.run('UPDATE skus SET code = ?, brand = ?, product_id = ?, active = 1 WHERE id = ?', [k.code, k.brand, id, rid]);
           else rid = (await t.run('INSERT INTO skus (code, brand, product_id) VALUES (?, ?, ?) RETURNING id', [k.code, k.brand, id])).id;
+          if (k.packSent) await t.run('UPDATE skus SET pcs_per_pkt = ?, pkt_per_ctn = ? WHERE id = ?', [k.pcs_per_pkt, k.pkt_per_ctn, rid]);
           kept.add(rid);
         }
         for (const x of mine) {

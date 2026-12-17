@@ -237,7 +237,7 @@ async function viewPlanNew(arg) {
     const r = { sku: psSkuSel(v.sku_id, () => r.show()), ctn: psNum({ value: v.ctn || '', step: 'any', oninput: () => r.show() }), pcs: psNum({ value: v.ctn ? '' : (v.pcs || ''), w: 110, oninput: () => r.show() }),
       parent: v.parent_line_id || null, info: h('div', { class: 'muted', style: 'font-size:11px' }), tot: h('td', { class: 'num' }) };
     r.total = () => { const k = psSku(r.sku.value); return Math.round((Number(r.ctn.value) || 0) * (k.pcs_per_pkt || 0) * (k.pkt_per_ctn || 0) + (Number(r.pcs.value) || 0)); };
-    r.show = () => { const k = psSku(r.sku.value); r.info.textContent = k.id ? (k.pcs_per_pkt && k.pkt_per_ctn ? `${k.pcs_per_pkt} pcs/pkt · ${k.pkt_per_ctn} pkt/ctn = ${k.pcs_per_pkt * k.pkt_per_ctn} pcs/ctn` : 'Pack size not set — plan in pcs') + (v.left !== undefined ? ` · left in monthly plan ${ivNum(v.left, 0)} pcs` : '') : ''; r.tot.textContent = r.total() ? ivNum(r.total(), 0) : ''; calc(); };
+    r.show = () => { const k = psSku(r.sku.value); r.info.textContent = k.id ? (k.pcs_per_pkt && k.pkt_per_ctn ? `${k.pcs_per_pkt} pcs/pkt · ${k.pkt_per_ctn} pkt/ctn = ${k.pcs_per_pkt * k.pkt_per_ctn} pcs/ctn` : 'Pack size not set in the BOM master — plan in pcs') + (v.left !== undefined ? ` · left in monthly plan ${ivNum(v.left, 0)} pcs` : '') : ''; r.tot.textContent = r.total() ? ivNum(r.total(), 0) : ''; calc(); };
     r.tr = h('tr', {}, h('td', {}, r.sku, r.info), h('td', {}, r.ctn), h('td', {}, r.pcs), r.tot, h('td', {}, h('button', { class: 'btn small ghost', onclick: () => { rows.splice(rows.indexOf(r), 1); r.tr.remove(); calc(); } }, '✕')));
     rows.push(r); body.append(r.tr); r.show();
   };
@@ -279,18 +279,29 @@ async function viewPlanView(id) {
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn small ghost', onclick: add }, '+ Another shift'), h('span', { class: 'spacer' }),
         psBtn('Save allotment', '', async () => { await api('POST', `/api/proc/plans/${p.id}/allot`, { lines: rows.map(r => ({ plan_line_id: r.line.value, date: r.date.value, shift: r.shift.value, machine_id: r.mach.value, pcs: r.pcs.value, remarks: r.rem.value })) }); toast('Allotted'); route(); }, err)));
   }
+  // Raw material for this plan: total pcs × BOM of each SKU's product (with wastage), against stock.
+  const rm = await api('GET', `/api/proc/plans/${p.id}/indent-suggest`).catch(() => null);
+  const rmCard = rm ? h('div', { class: 'card' }, h('h2', {}, 'Raw material needed'),
+    h('p', { class: 'muted', style: 'font-size:13px;margin-top:-4px' }, `For ${ivNum(p.total_pcs, 0)} pcs: each SKU's pcs × the BOM of its product (with wastage %). Cartons are turned into pcs with the pack size in the BOM master.`),
+    rm.no_bom && rm.no_bom.length ? h('div', { class: 'notice' }, h('b', {}, 'No BOM linked: '), h('span', {}, rm.no_bom.join(', '))) : null,
+    ivTable(['Material', 'Needed', 'In stock', 'In QC', 'Near machine', 'On order', 'Short'], rm.lines.map(l => h('tr', {}, h('td', {}, l.name), h('td', { class: 'num' }, h('b', {}, ivQ(l.need, l.unit))),
+      h('td', { class: 'num' }, ivQ(l.stock, l.unit)), h('td', { class: 'num' }, l.in_qc ? ivQ(l.in_qc, l.unit) : ''), h('td', { class: 'num' }, l.near_machine ? ivQ(l.near_machine, l.unit) : ''),
+      h('td', { class: 'num' }, l.on_order ? ivQ(l.on_order, l.unit) : ''), h('td', { class: 'num', style: l.suggest > 0 ? 'color:var(--danger);font-weight:600' : '' }, l.suggest > 0 ? ivQ(l.suggest, l.unit) : '—'))), 'No BOM for the SKUs of this plan.'),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn small ghost', onclick: () => ivExcel(`RM for ${p.doc_no}.xlsx`, [['Raw material', [['Material', 'Unit', 'Needed', 'In stock', 'In QC', 'Near machine', 'On order', 'Short'],
+      ...rm.lines.map(l => [l.name, l.unit, l.need, l.stock, l.in_qc, l.near_machine, l.on_order, l.suggest])]], ['By SKU', [['Material', 'SKU', 'Pcs', 'Qty'], ...rm.lines.flatMap(l => l.by_sku.map(x => [l.name, x.sku_code, x.pcs, x.qty]))]]]) }, '⬇ Excel'))) : null;
   render(ivBack(isT ? '#/plans' : '#/plans/confirmed', 'Plans'), ivHead(`${isT ? 'Monthly plan' : 'Confirmed plan'} ${p.doc_no}`, isT ? p.month : `${dmy(p.period_from)} – ${dmy(p.period_to)} · from ${p.parent_no}`, psPlanPill(p.status),
       canDo('plan_make') && !p.cancelled_at && (isT || ['draft', 'returned'].includes(p.status)) ? h('a', { class: 'btn ghost', href: '#/plan-new/edit-' + p.id }, 'Change') : null),
     h('div', { class: 'card' }, ivKv([['Made by', p.created_by_name], ['Remarks', p.remarks], ['Decided by', p.decided_by_name], ['Note', p.decision_note], ['Cancelled', p.cancelled_at ? p.cancel_reason : ''], ['Total', ivNum(p.total_pcs, 0) + ' pcs']])),
-    h('div', { class: 'card' }, ivTable(['Brand / SKU', 'Product', 'Cartons', 'Pcs', isT ? 'Confirmed so far' : 'Allotted', 'Left'], p.lines.map(l => h('tr', {}, h('td', {}, `${l.sku_code}${l.brand ? ' · ' + l.brand : ''}`),
-      h('td', {}, `${l.product_name || ''} ${l.size || ''}`), h('td', { class: 'num' }, l.ctn ? ivNum(l.ctn) : ''), h('td', { class: 'num' }, ivNum(l.pcs, 0)),
+    h('div', { class: 'card' }, ivTable(['Brand / SKU', 'Product', 'Pack size', 'Cartons', 'Pcs', isT ? 'Confirmed so far' : 'Allotted', 'Left'], p.lines.map(l => h('tr', {}, h('td', {}, `${l.sku_code}${l.brand ? ' · ' + l.brand : ''}`),
+      h('td', {}, `${l.product_name || ''} ${l.size || ''}`), h('td', { class: 'muted' }, l.pcs_per_pkt && l.pkt_per_ctn ? `${l.pcs_per_pkt} × ${l.pkt_per_ctn} = ${l.pcs_per_pkt * l.pkt_per_ctn} pcs/ctn` : ''),
+      h('td', { class: 'num' }, l.ctn ? ivNum(l.ctn) : ''), h('td', { class: 'num' }, ivNum(l.pcs, 0)),
       h('td', { class: 'num' }, ivNum(isT ? l.confirmed : l.allotted, 0)), h('td', { class: 'num' }, h('b', {}, ivNum(l.pcs - (isT ? l.confirmed : l.allotted), 0))))))),
     isT && p.confirmed_plans.length ? h('div', { class: 'card' }, h('h2', {}, 'Confirmed from this plan'), ivTable(['No.', 'Period', 'Pcs', 'Status'], p.confirmed_plans.map(c => h('tr', {}, h('td', {}, h('a', { href: '#/plan-view/' + c.id }, c.doc_no)),
       h('td', {}, `${dmy(c.period_from)} – ${dmy(c.period_to)}`), h('td', { class: 'num' }, ivNum(c.pcs, 0)), h('td', {}, psPlanPill(c.status)))))) : null,
     !isT ? h('div', { class: 'card' }, h('h2', {}, 'Shift allotment'), ivTable(['Date', 'Shift', 'Line', 'SKU', 'Pcs', 'Issue slips', ''], (p.allotments || []).map(a => h('tr', {}, h('td', {}, dmy(a.alot_date)), h('td', {}, a.shift), h('td', {}, a.machine),
       h('td', {}, a.sku_code), h('td', { class: 'num' }, ivNum(a.pcs, 0)), h('td', { class: 'num' }, a.issues || ''),
       h('td', {}, gm && !a.issues ? psBtn('Remove', 'small ghost', async () => { await api('POST', `/api/proc/allotments/${a.id}/cancel`, {}); route(); }, err) : null))), p.status === 'approved' ? 'Not allotted yet.' : 'Allotted after the GM Operations approves.')) : null,
-    allotForm, err,
+    rmCard, allotForm, err,
     h('div', { class: 'row' }, isT && canDo('plan_make') && !p.cancelled_at ? h('a', { class: 'btn', href: '#/plan-new/confirmed-' + p.id }, 'Confirm part of this plan') : null,
       isT && canDo('indent') ? h('a', { class: 'btn ghost', href: '#/ind-plan/' + p.id }, 'Indent from this plan') : null,
       !isT && canDo('plan_make') && ['draft', 'returned'].includes(p.status) ? act('send', 'Send to GM Operations', '') : null,

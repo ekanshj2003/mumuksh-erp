@@ -40,7 +40,7 @@ function register(app, deps) {
   };
   const prodOf = async (t, v, label) => { const p = await t.get('SELECT * FROM products WHERE id = ?', [id(v)]); if (!p) throw bad(`${label}: choose the product`); return p; };
   const pcsOf = (k, ctn, pkt, pcs, label) => {
-    if ((ctn && !(k.pcs_per_pkt && k.pkt_per_ctn)) || (pkt && !k.pcs_per_pkt)) throw bad(`${label || k.code}: set its pack size (Finished Goods → Pack sizes)`);
+    if ((ctn && !(k.pcs_per_pkt && k.pkt_per_ctn)) || (pkt && !k.pcs_per_pkt)) throw bad(`${label || k.code}: set its pack size (BOM master → Brand / SKU: pcs in 1 packet, packets in 1 carton)`);
     return Math.round((ctn || 0) * (k.pkt_per_ctn || 0) * (k.pcs_per_pkt || 0) + (pkt || 0) * (k.pcs_per_pkt || 0) + (pcs || 0));
   };
   // kg → pcs with the product's standard weight (BOM master, grams per piece).

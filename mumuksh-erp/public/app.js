@@ -1216,19 +1216,25 @@ async function viewBom(arg) {
     skuBody.replaceChildren(...skus.map((k, i) => {
       const b = h('input', { value: k.brand || '', placeholder: 'Brand name' }); b.addEventListener('input', () => { k.brand = b.value; });
       const c = h('input', { value: k.code || '', placeholder: 'SKU code' }); c.addEventListener('input', () => { k.code = c.value; });
-      return h('tr', {}, h('td', { class: 'muted' }, i + 1), h('td', {}, b), h('td', {}, c),
+      // Pack size: pcs in one packet × packets in one carton = pcs in one carton.
+      const tot = h('td', { class: 'num' });
+      const showTot = () => { tot.textContent = k.pcs_per_pkt && k.pkt_per_ctn ? String(Number(k.pcs_per_pkt) * Number(k.pkt_per_ctn)) : ''; };
+      const pp = h('input', { type: 'number', min: 1, step: 1, value: k.pcs_per_pkt ?? '', placeholder: 'pcs', style: 'width:80px' }); pp.addEventListener('input', () => { k.pcs_per_pkt = pp.value; showTot(); });
+      const pc = h('input', { type: 'number', min: 1, step: 1, value: k.pkt_per_ctn ?? '', placeholder: 'packets', style: 'width:80px' }); pc.addEventListener('input', () => { k.pkt_per_ctn = pc.value; showTot(); });
+      showTot();
+      return h('tr', {}, h('td', { class: 'muted' }, i + 1), h('td', {}, b), h('td', {}, c), h('td', {}, pp), h('td', {}, pc), tot,
         h('td', { class: 'muted' }, k.used ? `${k.used} orders` : ''),
         h('td', { class: 'num' }, h('button', { class: 'icon', title: 'Remove', onclick: () => { skus.splice(i, 1); drawSkus(); } }, '✕')));
     }));
-    if (!skus.length) skuBody.append(h('tr', {}, h('td', { colspan: 5, class: 'muted' }, 'No Brand / SKU yet. Add every brand and SKU code made with this BOM.')));
+    if (!skus.length) skuBody.append(h('tr', {}, h('td', { colspan: 8, class: 'muted' }, 'No Brand / SKU yet. Add every brand and SKU code made with this BOM.')));
   };
   drawSkus();
   const skuCard = h('div', { class: 'card' },
     h('div', { class: 'row', style: 'margin-bottom:12px' }, h('h2', { style: 'margin:0' }, 'Brand / SKU made with this BOM'), h('span', { class: 'spacer' }),
       h('button', { class: 'btn small ghost', onclick: () => { skus.push({ brand: '', code: '' }); drawSkus(); skuBody.querySelector('tr:last-child input').focus(); } }, '+ Add SKU')),
-    h('p', { class: 'muted', style: 'margin-top:-4px;font-size:13px' }, 'On a production order, typing the SKU chooses this product and its BOM. Removing an SKU used by old orders only hides it. Click Save BOM to keep changes.'),
+    h('p', { class: 'muted', style: 'margin-top:-4px;font-size:13px' }, 'On a production order, typing the SKU chooses this product and its BOM. The pack size turns a plan in cartons into pcs, and the pcs into raw material with this BOM. Removing an SKU used by old orders only hides it. Click Save BOM to keep changes.'),
     h('div', { class: 'tablewrap' }, h('table', { class: 't' },
-      h('thead', {}, h('tr', {}, ['Sr', 'Brand name', 'SKU code', 'Used in', ''].map(x => h('th', {}, x)))), skuBody)));
+      h('thead', {}, h('tr', {}, ['Sr', 'Brand name', 'SKU code', 'Pcs in 1 packet', 'Packets in 1 carton', 'Pcs in 1 carton', 'Used in', ''].map(x => h('th', {}, x)))), skuBody)));
 
   const err = h('div', { class: 'err' });
   const save = async () => {
@@ -1240,7 +1246,7 @@ async function viewBom(arg) {
         wastage_pct: n(l.wastage_pct) || 0, qty_per_1000: unitOf(l.material_id) === 'kg' ? v : v * 1000 };
     });
     const body = { category: cat.value, name: name.value, size: size.value, format_no: formatNo.value, std_weight_g: std.value,
-      active: active.value === '1', bom, skus: skus.map(k => ({ id: k.id, code: k.code, brand: k.brand })) };
+      active: active.value === '1', bom, skus: skus.map(k => ({ id: k.id, code: k.code, brand: k.brand, pcs_per_pkt: k.pcs_per_pkt, pkt_per_ctn: k.pkt_per_ctn })) };
     try {
       const r = selId === 'new' ? await api('POST', '/api/admin/products', body) : await api('PUT', '/api/admin/products/' + selId, body);
       toast('BOM saved');
