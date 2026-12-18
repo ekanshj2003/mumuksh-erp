@@ -255,7 +255,7 @@ async function viewPoForm(arg) {
     r.drawDet(l.attrs || {}); if (l.rate_unit) rateUnit.value = l.rate_unit === 'Ton' ? 'Ton' : rateUnit.value;
     relayout(); r.showUnit(); r.showLast(); calc();
   };
-  const fromIndentLine = (l) => addRow({ material_id: l.material_id, qty: l.open_qty, indent_line_id: l.id, indent_no: l.doc_no, remarks: l.spec || '' });
+  const fromIndentLine = (l) => addRow({ material_id: l.material_id, qty: l.open_qty, indent_line_id: l.id, indent_no: l.doc_no, remarks: l.spec || '', attrs: l.attrs || {} });
   if (old) old.lines.forEach(l => addRow({ ...l, id: editing ? l.id : null, indent_line_id: editing ? l.indent_line_id : null, indent_no: editing ? l.indent_no : '' }));
   else if (fromInd) openLines.filter(l => l.indent_id === fromInd).forEach(fromIndentLine);
   if (!rows.length) addRow();

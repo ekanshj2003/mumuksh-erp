@@ -346,6 +346,8 @@ const MIGRATIONS = (pg) => [
   `ALTER TABLE slips ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}allotment_id INTEGER`,
   // Downtime entered in a production report.
   `ALTER TABLE downtime_stops ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}report_id INTEGER`,
+  // Size of an indent line (GSM, width …), so a PO made from it carries the size.
+  `ALTER TABLE indent_lines ADD COLUMN ${pg ? 'IF NOT EXISTS ' : ''}attrs TEXT NOT NULL DEFAULT '{}'`,
 ];
 // Roles: the first version had admin/staff only.
 const ROLE_FIXES = [`UPDATE users SET role = 'plant_manager' WHERE role = 'staff'`];

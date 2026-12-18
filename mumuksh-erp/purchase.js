@@ -615,7 +615,7 @@ function register(app, deps) {
           if (l.gsm !== '' && l.gsm != null && Number.isFinite(Number(l.gsm)) && has('gsm')) attrs.gsm = Number(l.gsm);
           if (l.width !== '' && l.width != null && Number.isFinite(Number(l.width)) && has('width')) attrs.width = Number(l.width);
           const tr = str(l.treatment, 20).toUpperCase();
-          if (tr && has('treatment')) attrs.treatment = tr === 'HO' ? 'HO (hydrophobic)' : tr === 'HI' ? 'HI (hydrophilic)' : tr;
+          if (tr && has('treatment')) attrs.treatment = tr;
           if (str(l.structure, 30) && has('nw_type')) attrs.nw_type = str(l.structure, 30).toUpperCase();
           if (str(l.size, 60) && has('size')) attrs.size = str(l.size, 60);
           if (str(l.colour, 60)) { if (has('colour')) attrs.colour = str(l.colour, 60); else if (has('print')) attrs.print = str(l.colour, 60); }

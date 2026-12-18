@@ -491,31 +491,63 @@ function register(app, deps) {
       LEFT JOIN products pr ON pr.id = pl.product_id LEFT JOIN machines m ON m.id = a.machine_id WHERE ${where.join(' AND ')} ORDER BY a.alot_date DESC, a.shift, m.name LIMIT 300`, prm));
   }));
   // Indent from a tentative plan: what is still to be made × BOM, less stock in hand and near the machines.
+  // Size of a roll material = GSM × width (mm), from the BOM line or a lot / PO / indent line's details.
+  const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
+  const sizeOf = (a) => ({ gsm: num(a && a.gsm), width: num(a && a.width) });
+  const sizeText = (z) => (z.gsm || z.width ? `${z.gsm ? z.gsm + ' GSM' : ''}${z.gsm && z.width ? ' × ' : ''}${z.width ? z.width + ' mm' : ''}` : '');
+  // Does a lot / line of size b count for a need of size z? A need without size takes every size; details without size count only when the material has one size.
+  const fits = (z, b, oneSize) => (!z.gsm && !z.width) || (!b.gsm && !b.width ? oneSize : (!z.gsm || z.gsm === b.gsm) && (!z.width || z.width === b.width));
   app.get('/api/proc/plans/:id/indent-suggest', auth, needAny('indent', 'plan_view', 'plan_make'), wrap(async (req, res) => {
     const p = await planFull(db, id(req.params.id));
     if (!p) return res.status(404).json({ error: 'Not found' });
+    // Need per material and size: each SKU's pcs × its product's BOM line (with wastage).
     const need = new Map();
     for (const l of p.lines) {
       const left = Number(l.pcs) || 0;
-      for (const b of await db.all('SELECT b.material_id, b.qty_per_1000, b.wastage_pct, m.name, m.unit FROM bom_lines b JOIN materials m ON m.id = b.material_id WHERE b.product_id = ?', [l.product_id || 0])) {
+      for (const b of await db.all('SELECT b.material_id, b.qty_per_1000, b.wastage_pct, b.gsm, b.width_mm, b.width_m, m.name, m.unit FROM bom_lines b JOIN materials m ON m.id = b.material_id WHERE b.product_id = ?', [l.product_id || 0])) {
         const q = left * (Number(b.qty_per_1000) || 0) / 1000 * (1 + (Number(b.wastage_pct) || 0) / 100);
-        const o = need.get(b.material_id) || { material_id: b.material_id, name: b.name, unit: b.unit, need: 0, by_sku: [] }; o.need += q; o.by_sku.push({ sku_code: l.sku_code, pcs: left, qty: round3(q) }); need.set(b.material_id, o);
+        const z = { gsm: num(b.gsm), width: Number(b.width_m) > 0 ? Math.round(Number(b.width_m) * 1000) : num(b.width_mm) }, key = `${b.material_id}|${z.gsm || ''}|${z.width || ''}`;
+        const o = need.get(key) || { material_id: b.material_id, name: b.name, unit: b.unit, size: z, size_text: sizeText(z), need: 0, by_sku: [] };
+        o.need += q; o.by_sku.push({ sku_code: l.sku_code, pcs: left, qty: round3(q) }); need.set(key, o);
       }
+    }
+    const mats = [...new Set([...need.values()].map(o => o.material_id))];
+    const cache = new Map();
+    for (const mid of mats) {
+      const items = await db.all(`SELECT i.id, i.qc_status, gl.attrs AS lot_attrs, i.attrs, s.name AS supplier, (SELECT COALESCE(SUM(qty),0) FROM rm_ledger WHERE stock_item_id = i.id) AS bal,
+          (SELECT COALESCE(SUM(-qty),0) FROM rm_ledger WHERE stock_item_id = i.id AND ref_type IN ('issue','return','rm_issue','rm_return')) AS out_net
+        FROM stock_items i LEFT JOIN grn_lines gl ON gl.id = i.grn_line_id LEFT JOIN grns g ON g.id = i.grn_id LEFT JOIN suppliers s ON s.id = g.supplier_id WHERE i.material_id = ? AND i.qc_status IN ('accepted','pending','hold')`, [mid]);
+      for (const it of items) it.z = sizeOf({ ...J(it.attrs, {}), ...J(it.lot_attrs, {}) });
+      const pos = await db.all(`SELECT pl.id, pl.qty, pl.attrs, (SELECT COALESCE(SUM(i.qty_in),0) FROM stock_items i JOIN grn_lines gl ON gl.id = i.grn_line_id WHERE gl.po_line_id = pl.id AND i.parent_id IS NULL AND i.qc_status != 'cancelled') AS recd
+        FROM po_lines pl JOIN purchase_orders p ON p.id = pl.po_id WHERE pl.material_id = ? AND p.cancelled_at IS NULL AND p.closed_at IS NULL AND p.status IN ('draft','issued','confirmed','part_received')`, [mid]);
+      for (const x of pos) { x.z = sizeOf(J(x.attrs, {})); x.open = Math.max(0, Number(x.qty) - Number(x.recd)); }
+      // Already indented and not yet on a PO: pending indents + the approved part not ordered.
+      const inds = await db.all(`SELECT l.attrs, CASE WHEN i.status = 'pending' THEN l.qty ELSE COALESCE(l.approved_qty, l.qty) -
+          (SELECT COALESCE(SUM(pl.qty),0) FROM po_lines pl JOIN purchase_orders p ON p.id = pl.po_id WHERE pl.indent_line_id = l.id AND p.cancelled_at IS NULL) END AS q
+        FROM indent_lines l JOIN indents i ON i.id = l.indent_id WHERE l.material_id = ? AND i.status IN ('pending','approved','part_ordered')`, [mid]);
+      for (const x of inds) x.z = sizeOf(J(x.attrs, {}));
+      cache.set(mid, { items, pos, inds, near: await nearMachine(db, mid, todayIST()), oneSize: [...need.values()].filter(o => o.material_id === mid).length === 1 });
     }
     const out = [];
     for (const o of need.values()) {
-      const st = await db.get(`SELECT COALESCE(SUM(CASE WHEN i.qc_status = 'accepted' THEN l.qty ELSE 0 END),0) AS free, COALESCE(SUM(CASE WHEN i.qc_status IN ('pending','hold') THEN l.qty ELSE 0 END),0) AS qc
-        FROM rm_ledger l JOIN stock_items i ON i.id = l.stock_item_id WHERE i.material_id = ?`, [o.material_id]);
-      const near = await nearMachine(db, o.material_id, todayIST());
-      const open = Number((await db.get(`SELECT COALESCE(SUM(pl.qty),0) AS q FROM po_lines pl JOIN purchase_orders p ON p.id = pl.po_id WHERE pl.material_id = ? AND p.cancelled_at IS NULL AND p.closed_at IS NULL AND p.status IN ('draft','issued','confirmed','part_received')`, [o.material_id])).q) || 0;
-      const recd = Number((await db.get(`SELECT COALESCE(SUM(i.qty_in),0) AS q FROM stock_items i JOIN grn_lines gl ON gl.id = i.grn_line_id JOIN po_lines pl ON pl.id = gl.po_line_id JOIN purchase_orders p ON p.id = pl.po_id
-        WHERE pl.material_id = ? AND p.cancelled_at IS NULL AND p.closed_at IS NULL AND p.status IN ('draft','issued','confirmed','part_received') AND i.parent_id IS NULL AND i.qc_status != 'cancelled'`, [o.material_id])).q) || 0;
-      const onOrder = Math.max(0, open - recd);
-      out.push({ ...o, need: round3(o.need), stock: round3(Number(st.free) || 0), in_qc: round3(Number(st.qc) || 0), near_machine: near, on_order: round3(onOrder),
-        suggest: round3(Math.max(0, o.need - (Number(st.free) || 0) - (Number(st.qc) || 0) - near - onOrder)) });
+      const C = cache.get(o.material_id), ok = (b) => fits(o.size, b, C.oneSize);
+      const mine = C.items.filter(it => ok(it.z));
+      const free = mine.filter(it => it.qc_status === 'accepted').reduce((a, it) => a + Number(it.bal), 0), qc = mine.filter(it => it.qc_status !== 'accepted').reduce((a, it) => a + Number(it.bal), 0);
+      // Stock by vendor (supplier) for this size.
+      const bySup = new Map(); for (const it of mine) if (it.qc_status === 'accepted' && Number(it.bal) > 0.0005) bySup.set(it.supplier || 'Opening / no supplier', (bySup.get(it.supplier || 'Opening / no supplier') || 0) + Number(it.bal));
+      // Near the machine: the material's figure shared out by what each size has out at the machines.
+      const outAll = C.items.reduce((a, it) => a + Math.max(0, Number(it.out_net)), 0), outMine = mine.reduce((a, it) => a + Math.max(0, Number(it.out_net)), 0);
+      const near = C.oneSize || (!o.size.gsm && !o.size.width) ? C.near : outAll > 0 ? round3(C.near * outMine / outAll) : 0;
+      const onOrder = C.pos.filter(x => ok(x.z)).reduce((a, x) => a + x.open, 0);
+      const indented = round3(Math.max(0, C.inds.filter(x => ok(x.z)).reduce((a, x) => a + Number(x.q), 0)));
+      const short = Math.max(0, o.need - free - qc - near - onOrder);
+      out.push({ ...o, need: round3(o.need), stock: round3(free), in_qc: round3(qc), near_machine: round3(near), on_order: round3(onOrder), short: round3(short), indented,
+        suggest: round3(Math.max(0, short - indented)), stock_by_supplier: [...bySup].map(([name, q]) => ({ name, qty: round3(q) })).sort((a, b) => b.qty - a.qty),
+        attrs: { ...(o.size.gsm ? { gsm: o.size.gsm } : {}), ...(o.size.width ? { width: o.size.width } : {}) } });
     }
     const noBom = p.lines.filter(l => !l.product_id).map(l => l.sku_code);
-    res.json({ plan: { id: p.id, doc_no: p.doc_no, kind: p.kind, month: p.month, total_pcs: p.total_pcs }, no_bom: noBom, lines: out.sort((a, b) => a.name.localeCompare(b.name)) });
+    res.json({ plan: { id: p.id, doc_no: p.doc_no, kind: p.kind, month: p.month, total_pcs: p.total_pcs, period_from: p.period_from }, no_bom: noBom,
+      lines: out.sort((a, b) => a.name.localeCompare(b.name) || (a.size.gsm || 0) - (b.size.gsm || 0) || (a.size.width || 0) - (b.size.width || 0)) });
   }));
   // Material near a machine on a date: issued − returned (direct slips and production-order slips) − consumed in production reports.
   async function nearMachine(q, materialId, date, machineId = null) {

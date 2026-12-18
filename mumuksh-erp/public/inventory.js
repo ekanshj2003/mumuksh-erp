@@ -622,8 +622,25 @@ async function viewStock(arg) {
   const cat = ivSelect(M.categories.map(c => [c.id, c.name]), IV.cat || '', 'All categories', () => { IV.cat = cat.value; draw(); });
   const q = h('input', { type: 'search', placeholder: 'Search material', oninput: () => draw() });
   const lowOnly = h('input', { type: 'checkbox', checked: arg === 'low', onchange: () => draw() });
-  const box = h('div', {}); let rows = [];
+  const box = h('div', {}); let rows = [], sizes = null;
+  // View: by material, or size-wise and supplier-wise.
+  const view = ivSelect([['mat', 'By material'], ['size', 'By size & supplier']], IV.stockView || 'mat', null, async () => { IV.stockView = view.value; if (view.value === 'size' && !sizes) await loadSizes(); draw(); });
+  const loadSizes = async () => { sizes = await api('GET', '/api/inv/stock-sizes' + (loc.value ? '?location_id=' + loc.value : '')); };
+  const drawSizes = () => {
+    const term = q.value.toLowerCase();
+    const list = sizes.filter(r => (!cat.value || r.category === (M.categories.find(c => c.id === Number(cat.value)) || {}).name) && (!term || `${r.name} ${r.size} ${r.details} ${r.supplier}`.toLowerCase().includes(term)));
+    const mats = [...new Set(list.map(r => r.material_id))];
+    ivSet(box, ivTable(['Material', 'Size', 'Other details', 'Supplier', 'Available', 'In QC'], mats.flatMap(mid => {
+      const rs = list.filter(r => r.material_id === mid), f = rs[0];
+      const tot = rs.reduce((a, r) => a + r.available, 0), totq = rs.reduce((a, r) => a + r.in_qc, 0);
+      return [...rs.map((r, i) => h('tr', {}, h('td', {}, i ? '' : h('a', { href: '#/stock/' + r.material_id }, r.name)), h('td', {}, h('b', {}, r.size || '—')), h('td', { class: 'muted' }, r.details),
+        h('td', {}, r.supplier), h('td', { class: 'num' }, h('b', {}, ivQ(r.available, r.unit)), r.units && ivIsPack(r.material_id) ? h('div', { class: 'muted', style: 'font-size:11px' }, ivCount(r.units, r.pkg_name) + (r.uncounted ? ` + ${r.uncounted} lot(s)` : '')) : null),
+        h('td', { class: 'num muted' }, r.in_qc ? ivQ(r.in_qc, r.unit) : ''))),
+        rs.length > 1 ? h('tr', { class: 'dttot' }, h('td', { colspan: 4 }, `${f.name} — total`), h('td', { class: 'num' }, ivQ(tot, f.unit)), h('td', { class: 'num' }, totq ? ivQ(totq, f.unit) : '')) : null].filter(Boolean);
+    }), 'Nothing in stock.'));
+  };
   const draw = () => {
+    if (view.value === 'size' && sizes) return drawSizes();
     const term = q.value.toLowerCase();
     const list = rows.filter(r => (!cat.value || r.category_id === Number(cat.value)) && (!term || r.name.toLowerCase().includes(term)) && (!lowOnly.checked || r.low) && (r.available || r.in_qc || r.min_stock != null || !lowOnly.checked));
     const groups = [...new Set(list.map(r => r.category || 'No category'))];
@@ -639,17 +656,19 @@ async function viewStock(arg) {
         h('td', { class: 'num muted' }, ivIsPack(r.material_id) ? r.pkg_name + (ivMat(r.material_id).pkg_wt ? ` of ~${ivNum(ivMat(r.material_id).pkg_wt)} ${r.unit}` : '') : r.unit), h('td', { class: 'num muted' }, r.min_stock != null ? ivQ(r.min_stock, r.unit) : ''),
         h('td', { class: 'num' }, h('a', { class: 'btn small ghost', href: '#/stock/' + r.material_id }, ivIsPack(r.material_id) ? ivPlural(r.pkg_name, 2).replace(/^./, x => x.toUpperCase()) : 'Lots'))))]), 'No material.'));
   };
-  const load = async () => { rows = await api('GET', '/api/inv/stock' + (loc.value ? '?location_id=' + loc.value : '')); draw(); };
+  const load = async () => { rows = await api('GET', '/api/inv/stock' + (loc.value ? '?location_id=' + loc.value : '')); if (view.value === 'size') await loadSizes(); else sizes = null; draw(); };
   const xls = h('button', { class: 'btn ghost' }, '⬇ Excel');
   xls.onclick = () => ivDo(xls, ivErr(), async () => {
     const items = await api('GET', '/api/inv/items?status=in_stock' + (loc.value ? '&location_id=' + loc.value : ''));
+    const sz = await api('GET', '/api/inv/stock-sizes' + (loc.value ? '?location_id=' + loc.value : ''));
     await ivExcel(`RM stock ${dmy(today())}.xlsx`, [['Summary', [['Category', 'Material', 'Unit', 'Available', 'In QC', 'Counted in', 'Count available', 'Part used', 'Min stock'], ...rows.filter(r => r.available || r.in_qc).map(r => [r.category, r.name, r.unit, r.available, r.in_qc, r.pkg_name, r.units, r.part_units, r.min_stock])]],
+      ['Size & supplier', [['Category', 'Material', 'GSM', 'Width mm', 'Other details', 'Supplier', 'Available', 'In QC', 'Unit', 'Count'], ...sz.map(r => [r.category, r.name, r.gsm, r.width, r.details, r.supplier, r.available, r.in_qc, r.unit, r.units])]],
       ['Roll-wise', [['Code', 'Material', 'Lot', 'Roll/Bag/Box no.', 'Supplier', 'GRN', 'Received', 'Location', 'QC', 'Balance', 'Unit', 'Details'],
         ...items.map(i => { const c = ivCatOfMat(i.material_id); return [i.code, i.material_name, i.lot_no, i.pkg_no, i.supplier_name, i.grn_no, i.grn_date, i.location_name, i.qc_status, i.balance, i.unit, [ivAttrsText(c.fields, i.lot_attrs, 'lot'), ivAttrsText(c.fields, i.attrs, 'pkg')].filter(Boolean).join(' · ')]; })]]]);
   });
   render(ivHead('RM stock', 'Accepted material that can be issued. Click a material to see its rolls / bags / boxes.',
       canDo('stock_move') ? h('a', { class: 'btn ghost', href: '#/grn-new/opening' }, '+ Opening stock') : null, canDo('stock_move') ? h('a', { class: 'btn ghost', href: '#/smove-new/transfer' }, 'Transfer') : null, xls),
-    h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('div', { style: 'width:200px' }, loc), h('div', { style: 'width:220px' }, cat), h('div', { style: 'width:220px' }, q),
+    h('div', { class: 'card' }, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('div', { style: 'width:190px' }, view), h('div', { style: 'width:200px' }, loc), h('div', { style: 'width:220px' }, cat), h('div', { style: 'width:220px' }, q),
       h('label', { class: 'ivinc' }, lowOnly, ' Only below minimum')), box));
   await load();
 }

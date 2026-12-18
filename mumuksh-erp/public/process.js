@@ -249,6 +249,28 @@ async function viewPlanNew(arg) {
     r.tr = h('tr', {}, h('td', {}, r.sku, r.info), h('td', {}, r.ctn), h('td', {}, r.pcs), r.tot, h('td', {}, h('button', { class: 'btn small ghost', onclick: () => { rows.splice(rows.indexOf(r), 1); r.tr.remove(); calc(); } }, '✕')));
     rows.push(r); body.append(r.tr); r.show();
   };
+  // Paste the plan from Excel: SKU code | cartons | pcs (a header row and empty cells are fine).
+  const pasteDlg = () => {
+    const ta = h('textarea', { rows: 12, style: 'width:100%;font-family:monospace', placeholder: 'SKU code\tCartons\tPcs\nFOAM-M-42\t500\nFK-L-36\t\t100000' });
+    const msg = h('div', {});
+    const dlg = ivDialog('Paste the plan from Excel', [h('p', { class: 'muted', style: 'font-size:13px' }, 'Copy three columns from Excel — SKU code, Cartons, Pcs — and paste here. Either cartons or pcs (or both) on each row.'), ta, msg,
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: () => {
+        const bad = [], got = [];
+        for (const line of ta.value.split(/\r?\n/)) {
+          const c = line.split('\t').map(x => x.trim()); if (!c[0]) continue;
+          const num = (v) => Number(String(v || '').replace(/,/g, '')) || 0;
+          const k = PS.meta.skus.find(x => x.code.toLowerCase() === c[0].toLowerCase()) || PS.meta.skus.find(x => `${x.brand} ${x.code}`.toLowerCase() === c[0].toLowerCase());
+          if (!k) { if (!/sku|code/i.test(c[0])) bad.push(c[0]); continue; }
+          if (!num(c[1]) && !num(c[2])) { bad.push(c[0] + ' (no cartons / pcs)'); continue; }
+          got.push({ sku_id: k.id, ctn: num(c[1]) || '', pcs: num(c[2]) || '' });
+        }
+        if (bad.length) { ivSet(msg, h('div', { class: 'card err' }, 'Not found in the BOM master: ' + bad.join(', '))); return; }
+        if (!got.length) { ivSet(msg, h('div', { class: 'card err' }, 'Nothing to add')); return; }
+        for (const r of [...rows]) if (!r.sku.value) { rows.splice(rows.indexOf(r), 1); r.tr.remove(); }
+        got.forEach(g => add(g)); dlg.close(); toast(`${got.length} SKU${got.length > 1 ? 's' : ''} added`);
+      } }, 'Add to the plan'))]);
+    ta.focus();
+  };
   if (edit) edit.lines.forEach(l => add(l));
   else if (parent) parent.lines.forEach(l => add({ sku_id: l.sku_id, parent_line_id: l.id, pcs: Math.max(0, l.pcs - l.confirmed), left: Math.max(0, l.pcs - l.confirmed) }));
   else add();
@@ -262,7 +284,8 @@ async function viewPlanNew(arg) {
     h('p', { class: 'sub' }, kind === 'tentative' ? 'Write each SKU in cartons (converted to pcs with its pack size) or directly in pcs.' : 'Choose the days this part runs. Quantity and SKU can be changed. It then goes to the GM Operations for approval.'),
     h('div', { class: 'card' }, h('div', { class: 'grid' }, kind === 'tentative' ? h('label', { class: 'f' }, 'Month', month) : [h('label', { class: 'f' }, 'From', from), h('label', { class: 'f' }, 'To', to)], h('label', { class: 'f', style: 'grid-column:span 2' }, 'Remarks', rem))),
     h('div', { class: 'card' }, h('div', { class: 'tablewrap' }, h('table', { class: 't ivform' }, h('thead', {}, h('tr', {}, ['Brand / SKU', 'Cartons', 'Pcs (or extra pcs)', 'Total pcs', ''].map(x => h('th', {}, x)))), body)),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn small ghost', onclick: () => add() }, '+ Add SKU'), h('span', { class: 'spacer' }), h('span', {}, 'Total ', totEl))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn small ghost', onclick: () => add() }, '+ Add SKU'), h('button', { class: 'btn small ghost', onclick: pasteDlg }, '📋 Paste from Excel'),
+        h('span', { class: 'spacer' }), h('span', {}, 'Total ', totEl))),
     err, h('div', { class: 'row' }, save));
 }
 async function viewPlanView(id) {
@@ -292,11 +315,21 @@ async function viewPlanView(id) {
   const rmCard = rm ? h('div', { class: 'card' }, h('h2', {}, 'Raw material needed'),
     h('p', { class: 'muted', style: 'font-size:13px;margin-top:-4px' }, `For ${ivNum(p.total_pcs, 0)} pcs: each SKU's pcs × the BOM of its product (with wastage %). Cartons are turned into pcs with the pack size in the BOM master.`),
     rm.no_bom && rm.no_bom.length ? h('div', { class: 'notice' }, h('b', {}, 'No BOM linked: '), h('span', {}, rm.no_bom.join(', '))) : null,
-    ivTable(['Material', 'Needed', 'In stock', 'In QC', 'Near machine', 'On order', 'Short'], rm.lines.map(l => h('tr', {}, h('td', {}, l.name), h('td', { class: 'num' }, h('b', {}, ivQ(l.need, l.unit))),
-      h('td', { class: 'num' }, ivQ(l.stock, l.unit)), h('td', { class: 'num' }, l.in_qc ? ivQ(l.in_qc, l.unit) : ''), h('td', { class: 'num' }, l.near_machine ? ivQ(l.near_machine, l.unit) : ''),
-      h('td', { class: 'num' }, l.on_order ? ivQ(l.on_order, l.unit) : ''), h('td', { class: 'num', style: l.suggest > 0 ? 'color:var(--danger);font-weight:600' : '' }, l.suggest > 0 ? ivQ(l.suggest, l.unit) : '—'))), 'No BOM for the SKUs of this plan.'),
-    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn small ghost', onclick: () => ivExcel(`RM for ${p.doc_no}.xlsx`, [['Raw material', [['Material', 'Unit', 'Needed', 'In stock', 'In QC', 'Near machine', 'On order', 'Short'],
-      ...rm.lines.map(l => [l.name, l.unit, l.need, l.stock, l.in_qc, l.near_machine, l.on_order, l.suggest])]], ['By SKU', [['Material', 'SKU', 'Pcs', 'Qty'], ...rm.lines.flatMap(l => l.by_sku.map(x => [l.name, x.sku_code, x.pcs, x.qty]))]]]) }, '⬇ Excel'))) : null;
+    ivTable(['Material', 'Size', 'Needed', 'In stock (by supplier)', 'In QC', 'Near machine', 'On order', 'Short', 'Already indented', 'To indent'], rm.lines.map(l => h('tr', {}, h('td', {}, l.name), h('td', {}, h('b', {}, l.size_text || '—')),
+      h('td', { class: 'num' }, h('b', {}, ivQ(l.need, l.unit))),
+      h('td', { class: 'num' }, ivQ(l.stock, l.unit), l.stock_by_supplier.length ? h('div', { class: 'muted', style: 'font-size:11px' }, l.stock_by_supplier.map(x => `${x.name} ${ivNum(x.qty)}`).join(' · ')) : null), h('td', { class: 'num' }, l.in_qc ? ivQ(l.in_qc, l.unit) : ''), h('td', { class: 'num' }, l.near_machine ? ivQ(l.near_machine, l.unit) : ''),
+      h('td', { class: 'num' }, l.on_order ? ivQ(l.on_order, l.unit) : ''), h('td', { class: 'num', style: l.short > 0 ? 'color:var(--danger)' : '' }, l.short > 0 ? ivQ(l.short, l.unit) : '—'),
+      h('td', { class: 'num' }, l.indented ? ivQ(l.indented, l.unit) : ''), h('td', { class: 'num', style: l.suggest > 0 ? 'color:var(--danger);font-weight:600' : '' }, l.suggest > 0 ? ivQ(l.suggest, l.unit) : '—'))), 'No BOM for the SKUs of this plan.'),
+    h('div', { class: 'row', style: 'margin-top:10px' },
+      canDo('indent') && rm.lines.some(l => l.suggest > 0) ? psBtn(`Make indent for the short quantity (${rm.lines.filter(l => l.suggest > 0).length} line${rm.lines.filter(l => l.suggest > 0).length > 1 ? 's' : ''})`, '', async () => {
+        const r = await api('POST', '/api/inv/indents', { needed_by: [p.period_from || (p.month + '-01'), today()].sort().pop(), department: 'Production', priority: 'Normal', remarks: `Short for plan ${p.doc_no} (${p.month}${p.period_from ? ', ' + dmy(p.period_from) + ' – ' + dmy(p.period_to) : ''})`,
+          lines: rm.lines.filter(l => l.suggest > 0).map(l => ({ material_id: l.material_id, qty: l.suggest, attrs: l.attrs })) });
+        toast('Indent made — approve it, then make the purchase order'); location.hash = '#/ind-view/' + r.id;
+      }, err) : null,
+      canDo('indent') ? h('a', { class: 'btn ghost small', href: '#/ind-plan/' + p.id }, 'Change quantities first') : null, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn small ghost', onclick: () => ivExcel(`RM for ${p.doc_no}.xlsx`, [['Raw material', [['Material', 'Size', 'Unit', 'Needed', 'In stock', 'In QC', 'Near machine', 'On order', 'Short', 'Already indented', 'To indent'],
+      ...rm.lines.map(l => [l.name, l.size_text, l.unit, l.need, l.stock, l.in_qc, l.near_machine, l.on_order, l.short, l.indented, l.suggest])]], ['By SKU', [['Material', 'Size', 'SKU', 'Pcs', 'Qty'], ...rm.lines.flatMap(l => l.by_sku.map(x => [l.name, l.size_text, x.sku_code, x.pcs, x.qty]))]],
+      ['Stock by supplier', [['Material', 'Size', 'Supplier', 'Qty'], ...rm.lines.flatMap(l => l.stock_by_supplier.map(x => [l.name, l.size_text, x.name, x.qty]))]]]) }, '⬇ Excel'))) : null;
   render(ivBack(isT ? '#/plans' : '#/plans/confirmed', 'Plans'), ivHead(`${isT ? 'Monthly plan' : 'Confirmed plan'} ${p.doc_no}`, isT ? p.month : `${dmy(p.period_from)} – ${dmy(p.period_to)} · from ${p.parent_no}`, psPlanPill(p.status),
       canDo('plan_make') && !p.cancelled_at && (isT || ['draft', 'returned'].includes(p.status)) ? h('a', { class: 'btn ghost', href: '#/plan-new/edit-' + p.id }, 'Change') : null),
     h('div', { class: 'card' }, ivKv([['Made by', p.created_by_name], ['Remarks', p.remarks], ['Decided by', p.decided_by_name], ['Note', p.decision_note], ['Cancelled', p.cancelled_at ? p.cancel_reason : ''], ['Total', ivNum(p.total_pcs, 0) + ' pcs']])),
@@ -311,7 +344,7 @@ async function viewPlanView(id) {
       h('td', {}, gm && !a.issues ? psBtn('Remove', 'small ghost', async () => { await api('POST', `/api/proc/allotments/${a.id}/cancel`, {}); route(); }, err) : null))), p.status === 'approved' ? 'Not allotted yet.' : 'Allotted after the GM Operations approves.')) : null,
     rmCard, allotForm, err,
     h('div', { class: 'row' }, isT && canDo('plan_make') && !p.cancelled_at ? h('a', { class: 'btn', href: '#/plan-new/confirmed-' + p.id }, 'Confirm part of this plan') : null,
-      isT && canDo('indent') ? h('a', { class: 'btn ghost', href: '#/ind-plan/' + p.id }, 'Indent from this plan') : null,
+      canDo('indent') ? h('a', { class: 'btn ghost', href: '#/ind-plan/' + p.id }, 'Indent from this plan') : null,
       !isT && canDo('plan_make') && ['draft', 'returned'].includes(p.status) ? act('send', 'Send to GM Operations', '') : null,
       !isT && gm && p.status === 'sent' ? [act('approve', 'Approve', ''), act('return', 'Send back', 'danger', 'Why is it sent back?')] : null,
       canDo('plan_make') && !p.cancelled_at ? act('cancel', 'Cancel plan', 'ghost', 'Reason') : null));
@@ -322,12 +355,13 @@ async function viewIndPlan(id) {
   const err = ivErr(), need = h('input', { type: 'date', value: today() });
   const rows = s.lines.map(l => ({ l, cb: h('input', { type: 'checkbox', checked: l.suggest > 0 }), q: h('input', { type: 'number', step: 'any', value: l.suggest || '', style: 'width:110px' }) }));
   render(ivBack('#/plan-view/' + id, 'Plan ' + s.plan.doc_no), h('h1', {}, `Indent from ${s.plan.doc_no} (${s.plan.month})`),
-    h('p', { class: 'sub' }, `What the month needs (${ivNum(s.plan.total_pcs, 0)} pcs × BOM) less stock in hand, in QC, near the machines and already on order.`),
-    h('div', { class: 'card' }, h('label', { class: 'f', style: 'max-width:220px' }, 'Needed by', need), ivTable(['', 'Material', 'Need', 'In stock', 'In QC', 'Near machine', 'On order', 'Suggested', 'Indent qty'], rows.map(r => h('tr', {},
-      h('td', {}, r.cb), h('td', {}, r.l.name), h('td', { class: 'num' }, ivQ(r.l.need, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.stock, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.in_qc, r.l.unit)),
-      h('td', { class: 'num' }, ivQ(r.l.near_machine, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.on_order, r.l.unit)), h('td', { class: 'num' }, h('b', {}, ivQ(r.l.suggest, r.l.unit))), h('td', {}, r.q))), 'No BOM for the SKUs of this plan.')),
+    h('p', { class: 'sub' }, `What the plan needs (${ivNum(s.plan.total_pcs, 0)} pcs × BOM) less stock in hand, in QC, near the machines, already on order and already indented. Change the quantities if needed; after the indent is approved, make the purchase order from it.`),
+    h('div', { class: 'card' }, h('label', { class: 'f', style: 'max-width:220px' }, 'Needed by', need), ivTable(['', 'Material', 'Size', 'Need', 'In stock', 'In QC', 'Near machine', 'On order', 'Short', 'Already indented', 'To indent', 'Indent qty'], rows.map(r => h('tr', {},
+      h('td', {}, r.cb), h('td', {}, r.l.name), h('td', {}, h('b', {}, r.l.size_text || '—')), h('td', { class: 'num' }, ivQ(r.l.need, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.stock, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.in_qc, r.l.unit)),
+      h('td', { class: 'num' }, ivQ(r.l.near_machine, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.on_order, r.l.unit)), h('td', { class: 'num' }, ivQ(r.l.short, r.l.unit)), h('td', { class: 'num' }, r.l.indented ? ivQ(r.l.indented, r.l.unit) : ''),
+      h('td', { class: 'num' }, h('b', {}, ivQ(r.l.suggest, r.l.unit))), h('td', {}, r.q))), 'No BOM for the SKUs of this plan.')),
     err, h('div', { class: 'row' }, psBtn('Make indent', '', async () => {
-      const r = await api('POST', '/api/inv/indents', { needed_by: need.value, department: 'Production', remarks: `From plan ${s.plan.doc_no} (${s.plan.month})`, lines: rows.filter(x => x.cb.checked && Number(x.q.value) > 0).map(x => ({ material_id: x.l.material_id, qty: x.q.value })) });
+      const r = await api('POST', '/api/inv/indents', { needed_by: need.value, department: 'Production', remarks: `Short for plan ${s.plan.doc_no} (${s.plan.month})`, lines: rows.filter(x => x.cb.checked && Number(x.q.value) > 0).map(x => ({ material_id: x.l.material_id, qty: x.q.value, attrs: x.l.attrs })) });
       toast('Indent made'); location.hash = '#/ind-view/' + r.id;
     }, err)));
 }

@@ -389,7 +389,11 @@ function register(app, deps) {
       if (!m) throw bad('Unknown material');
       const q = qty(l.qty, m.name + ': qty');
       if (!q) throw bad(`${m.name}: enter the quantity`);
-      out.push({ material_id: m.id, qty: q, unit: m.unit, spec: str(l.spec, 200), remarks: str(l.remarks, 200) });
+      // Size details (GSM, width …) as simple values; the specification text is made from them when not written.
+      const attrs = {};
+      if (l.attrs && typeof l.attrs === 'object') for (const [k, v] of Object.entries(l.attrs).slice(0, 12)) if (/^[a-z_]{1,30}$/.test(k) && v !== '' && v !== null && v !== undefined && typeof v !== 'object') attrs[k] = typeof v === 'number' ? v : str(v, 60);
+      const auto = [attrs.gsm ? attrs.gsm + ' GSM' : '', attrs.width ? attrs.width + ' mm' : ''].filter(Boolean).join(' × ');
+      out.push({ material_id: m.id, qty: q, unit: m.unit, spec: str(l.spec, 200) || auto, remarks: str(l.remarks, 200), attrs: JSON.stringify(attrs) });
     }
     if (!out.length) throw bad('Add at least one material');
     return out;
@@ -402,7 +406,7 @@ function register(app, deps) {
       const r = await t.run(`INSERT INTO indents (doc_no, doc_date, needed_by, department, requested_by, priority, remarks, created_by, created_at)
         VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`, [no, todayIST(), dateOrNull(b.needed_by, 'Needed by'), str(b.department, 60), requested,
         ['Urgent', 'Normal'].includes(b.priority) ? b.priority : 'Normal', str(b.remarks, 400), req.user.id, now()]);
-      for (const l of lines) await t.run('INSERT INTO indent_lines (indent_id, material_id, qty, unit, spec, remarks) VALUES (?,?,?,?,?,?)', [r.id, l.material_id, l.qty, l.unit, l.spec, l.remarks]);
+      for (const l of lines) await t.run('INSERT INTO indent_lines (indent_id, material_id, qty, unit, spec, remarks, attrs) VALUES (?,?,?,?,?,?,?)', [r.id, l.material_id, l.qty, l.unit, l.spec, l.remarks, l.attrs]);
       await log(t, req.user, 'indent_created', `${no} · ${lines.length} material(s)`);
       return r.id;
     });
@@ -418,7 +422,7 @@ function register(app, deps) {
       await t.run('UPDATE indents SET needed_by=?, department=?, requested_by=?, priority=?, remarks=? WHERE id=?', [dateOrNull(b.needed_by, 'Needed by'), str(b.department, 60),
         str(b.requested_by, 80) || i.requested_by, ['Urgent', 'Normal'].includes(b.priority) ? b.priority : 'Normal', str(b.remarks, 400), i.id]);
       await t.run('DELETE FROM indent_lines WHERE indent_id = ?', [i.id]);
-      for (const l of lines) await t.run('INSERT INTO indent_lines (indent_id, material_id, qty, unit, spec, remarks) VALUES (?,?,?,?,?,?)', [i.id, l.material_id, l.qty, l.unit, l.spec, l.remarks]);
+      for (const l of lines) await t.run('INSERT INTO indent_lines (indent_id, material_id, qty, unit, spec, remarks, attrs) VALUES (?,?,?,?,?,?,?)', [i.id, l.material_id, l.qty, l.unit, l.spec, l.remarks, l.attrs]);
       await log(t, req.user, 'indent_edited', i.doc_no);
     });
     res.json({ ok: true });
@@ -461,7 +465,7 @@ function register(app, deps) {
         (SELECT COALESCE(SUM(pl.qty),0) FROM po_lines pl JOIN purchase_orders p ON p.id = pl.po_id WHERE pl.indent_line_id = l.id AND p.cancelled_at IS NULL) AS ordered
       FROM indent_lines l JOIN indents i ON i.id = l.indent_id JOIN materials m ON m.id = l.material_id
       WHERE i.status = 'approved' ORDER BY i.id, l.id`);
-    res.json(rows.map(r => ({ ...r, open_qty: round3((Number(r.approved_qty) || 0) - (Number(r.ordered) || 0)) })).filter(r => r.open_qty > 1e-9));
+    res.json(rows.map(r => ({ ...r, attrs: J(r.attrs, {}), open_qty: round3((Number(r.approved_qty) || 0) - (Number(r.ordered) || 0)) })).filter(r => r.open_qty > 1e-9));
   }));
 
   // ================= Purchase orders =================
@@ -816,6 +820,31 @@ function register(app, deps) {
       units: (cnt.get(r.material_id) || {}).units || 0, part_units: (cnt.get(r.material_id) || {}).part || 0,
       uncounted: (cnt.get(r.material_id) || {}).uncounted || 0, uncounted_kg: round3((cnt.get(r.material_id) || {}).uncounted_kg || 0),
       low: r.min_stock != null && (Number(r.available) || 0) < r.min_stock })));
+  }));
+  // RM stock size-wise (GSM × width, or the material's key details) and vendor-wise: one row per material + size + supplier.
+  app.get('/api/inv/stock-sizes', auth, needAny('stock_view', 'stock_move'), wrap(async (req, res) => {
+    const loc = id(req.query.location_id);
+    const rows = await db.all(`SELECT i.id, i.material_id, i.qc_status, i.pkg_count, i.qty_in, i.attrs, gl.attrs AS lot_attrs, m.name, m.unit, m.category_id, c.name AS category, c.sort AS csort, ${PU} AS pkg_name,
+        COALESCE(s.name, '') AS supplier, ${BAL} AS bal
+      FROM stock_items i JOIN materials m ON m.id = i.material_id LEFT JOIN rm_categories c ON c.id = m.category_id LEFT JOIN grn_lines gl ON gl.id = i.grn_line_id
+      LEFT JOIN grns g ON g.id = i.grn_id LEFT JOIN suppliers s ON s.id = g.supplier_id
+      WHERE i.qc_status IN ('accepted','pending','hold') ${loc ? 'AND i.location_id = ' + loc : ''} AND ${BAL} > 0.0005`);
+    const SIZE_KEYS = ['gsm', 'width', 'nw_type', 'treatment', 'colour', 'dtex', 'grade', 'glue_type', 'tape_name', 'size'];
+    const g = new Map();
+    for (const r of rows) {
+      const a = { ...J(r.attrs, {}), ...J(r.lot_attrs, {}) };
+      const gsm = Number(a.gsm) || null, width = Number(a.width) || null;
+      const size = [gsm ? gsm + ' GSM' : '', width ? width + ' mm' : ''].filter(Boolean).join(' × ');
+      const other = SIZE_KEYS.slice(2).map(k => (a[k] !== undefined && a[k] !== '' ? String(a[k]) : '')).filter(Boolean).join(' · ');
+      const key = [r.material_id, gsm || '', width || '', other, r.supplier].join('|');
+      const o = g.get(key) || { material_id: r.material_id, name: r.name, unit: r.unit, category: r.category || 'No category', csort: r.csort || 0, pkg_name: r.pkg_name, gsm, width, size, details: other,
+        supplier: r.supplier || 'Opening / no supplier', available: 0, in_qc: 0, units: 0, uncounted: 0 };
+      const b = Number(r.bal);
+      if (r.qc_status === 'accepted') { o.available += b; if (Number(r.pkg_count) === 0) o.uncounted += 1; else o.units += Math.ceil(pkgsLeft(r, b) - 1e-6); } else o.in_qc += b;
+      g.set(key, o);
+    }
+    res.json([...g.values()].map(o => ({ ...o, available: round3(o.available), in_qc: round3(o.in_qc) }))
+      .sort((a, b) => a.csort - b.csort || a.name.localeCompare(b.name) || (a.gsm || 0) - (b.gsm || 0) || (a.width || 0) - (b.width || 0) || a.details.localeCompare(b.details) || a.supplier.localeCompare(b.supplier)));
   }));
   // Rolls / bags / boxes with their balance.
   app.get('/api/inv/items', auth, needAny('stock_view', 'stock_move', 'issue', 'qc'), wrap(async (req, res) => {
